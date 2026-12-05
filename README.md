@@ -121,4 +121,6 @@ A different backend (Dropbox, Supabase, etc.) would only need its own download/u
 ## Notes
 
 - Photo pools are cached in local storage for 30 days (up to 250 observations per taxon) and are not exported. They're refetched as needed.
+  When storage fills up, the least recently used pools are deleted to make room; the rest of the cache (lookalike data,
+  places, maps, names) is small, slower to rebuild, and kept.
 - For very common taxa (more than 10,000 observations), observations are sampled with iNat's random ordering. For rarer taxa, random pages are drawn until the whole set has been seen.

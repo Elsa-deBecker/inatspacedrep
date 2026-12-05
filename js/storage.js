@@ -41,13 +41,7 @@ const Store = (() => {
   let data = load();
 
   function save() {
-    try {
-      localStorage.setItem(KEY, JSON.stringify(data));
-    } catch (e) {
-      // Quota: drop photo-pool caches (they're refetchable) and retry once.
-      clearPhotoCaches();
-      localStorage.setItem(KEY, JSON.stringify(data));
-    }
+    setRoomy(KEY, JSON.stringify(data)); // makes room by dropping old photo pools if storage is full
     listeners.forEach(fn => fn());
   }
 
@@ -226,10 +220,36 @@ const Store = (() => {
     catch { return null; }
   }
   function setCache(key, value) {
-    try { localStorage.setItem(CACHE_PREFIX + key, JSON.stringify(value)); }
-    catch (e) {
-      clearPhotoCaches();
-      try { localStorage.setItem(CACHE_PREFIX + key, JSON.stringify(value)); } catch { /* give up quietly */ }
+    try { setRoomy(CACHE_PREFIX + key, JSON.stringify(value)); } catch { /* still no room: give up quietly */ }
+  }
+
+  /**
+   * When storage is full, make room by deleting the least recently used photo pool. Pools are
+   * the bulk of what's stored but cheap to rebuild (one request the next time that card comes
+   * up). Everything else in the cache (lookalike data, places, maps, names) is small and slower
+   * to rebuild, so it's never deleted to make room. Returns false if there's no pool left.
+   */
+  function evictOldestPool() {
+    let oldest = null, oldestTs = Infinity;
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k || !k.startsWith(CACHE_PREFIX + 'pool')) continue;
+      // Read the timestamp without parsing the whole pool (they can be ~100 KB each).
+      const raw = localStorage.getItem(k) || '';
+      const m = raw.match(/"usedAt":(\d+)/) || raw.match(/"createdAt":(\d+)/);
+      const ts = m ? +m[1] : 0;
+      if (ts < oldestTs) { oldestTs = ts; oldest = k; }
+    }
+    if (!oldest) return false;
+    localStorage.removeItem(oldest);
+    return true;
+  }
+
+  /** localStorage.setItem that deletes old photo pools, one at a time, until the value fits. Throws if it never does. */
+  function setRoomy(k, raw) {
+    for (;;) {
+      try { localStorage.setItem(k, raw); return; }
+      catch (e) { if (!evictOldestPool()) throw e; }
     }
   }
   function clearPhotoCaches(prefix = '') {

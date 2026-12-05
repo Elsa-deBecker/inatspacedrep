@@ -174,6 +174,9 @@ const Photos = (() => {
       picked.push(...extra);
     }
     const photos = picked.map(expand);
+    // Note when the pool was last used, so the least recently used pools are the first to go when storage fills up.
+    p.usedAt = Date.now();
+    Store.setCache(spec.key, p);
     return { photo: photos[0] || null, photos, repeat, info: info(p) };
   }
 
