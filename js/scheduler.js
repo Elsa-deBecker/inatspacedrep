@@ -25,10 +25,15 @@ const Scheduler = (() => {
     return next;
   }
 
-  /** taxonId → FSRS state (plus firstTs, lastReview, pendingFresh), replayed from the deck's review log. */
+  /**
+   * taxonId → FSRS state (plus firstTs, lastReview, pendingFresh), replayed from the deck's review log.
+   * Reviews from before a card's progress reset (card.resetAt) are ignored.
+   */
   function states(deckId) {
     const map = new Map();
-    const revs = Store.reviewsFor(deckId).slice().sort((a, b) => a.ts - b.ts);
+    const deck = Store.getDeck(deckId);
+    const resetAt = id => (deck && deck.cards[id] && deck.cards[id].resetAt) || 0;
+    const revs = Store.reviewsFor(deckId).filter(r => r.ts > resetAt(r.taxonId)).sort((a, b) => a.ts - b.ts);
     for (const r of revs) map.set(r.taxonId, applyReview(map.get(r.taxonId) || null, r));
     return map;
   }
@@ -91,7 +96,8 @@ const Scheduler = (() => {
     const random = !deck || deck.order !== 'added';
     const today = FSRS.dayStart(now);
     const rank = c => dailyRank(c.taxonId, today);
-    const cards = Store.deckCards(deckId);
+    const all = Store.deckCards(deckId);
+    const cards = all.filter(c => !c.suspended); // suspended cards stay in the deck but never come up
     const st = states(deckId);
     let introducedToday = 0;
     for (const s of st.values()) if (s.firstTs >= today) introducedToday++;
@@ -120,7 +126,7 @@ const Scheduler = (() => {
     }
     // `due` in the returned summary includes learning cards (they come first).
     return { due: [...learning, ...due], learning, reviews: due, soon, fresh: freshOrdered, newLeft, groupOf,
-      states: st, total: cards.length };
+      states: st, total: all.length, suspended: all.length - cards.length };
   }
 
   // ---------- choosing cards (one or several decks) ----------
@@ -194,20 +200,11 @@ const Scheduler = (() => {
     return q.learning.some(is) || q.reviews.some(is) || q.fresh.some(is);
   }
 
-  /** The most recent review of a card in this deck, or null. */
-  function lastReview(deckId, taxonId) {
-    let last = null;
-    for (const r of Store.reviewsFor(deckId)) {
-      if (r.taxonId === taxonId && (!last || r.ts > last.ts)) last = r;
-    }
-    return last;
-  }
-
   /** For each grade, a label of when the card would be due next. retry: the photo is a re-show of a missed one. */
   function preview(deckId, taxonId, { retry = false } = {}, now = Date.now()) {
     const st = states(deckId).get(taxonId) || null;
     return [1, 2, 3, 4].map(grade => FSRS.formatDelay(applyReview(st, { grade, ts: now, retry }).due, now));
   }
 
-  return { states, summary, nextCard, isAvailable, lastReview, preview, keyOf };
+  return { states, summary, nextCard, isAvailable, preview, keyOf };
 })();

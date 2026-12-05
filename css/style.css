@@ -180,13 +180,13 @@ h3 { font-size: 1rem; margin: 18px 0 4px; }
 @media (max-width: 600px) {
   .cards, .cards tbody { display: block; }
   .cards thead { display: none; }
-  .cards tr[data-id] { display: grid; grid-template-columns: 44px 1fr auto; gap: 4px 10px; align-items: start;
+  .cards tr[data-id] { display: grid; grid-template-columns: 22px 44px 1fr auto; gap: 4px 10px; align-items: start;
     padding: 10px 0; border-bottom: 1px solid var(--line); }
   .cards tr[data-id] > td { display: block; padding: 0; border: none; }
-  .cards tr[data-id] > td.thumb { grid-row: span 3; }
-  .cards tr[data-id] > td:nth-child(2) { grid-column: 2 / 4; }
+  .cards tr[data-id] > td.sel, .cards tr[data-id] > td.thumb { grid-row: span 3; }
+  .cards tr[data-id] > td.name { grid-column: 3 / 5; }
   .cards tr[data-id] > td.num { text-align: right; }
-  .cards tr[data-id] > td:nth-child(5) { grid-column: 2 / 3; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .cards tr[data-id] > td.opts { grid-column: 3 / 4; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   .cards tr.fe-tr { display: block; }
   .cards tr.fe-tr > td { display: block; padding: 8px; }
   .fe-anno select { flex: 1 1 8em; }
@@ -205,3 +205,22 @@ dialog.dialog { max-width: 480px; border: 1px solid var(--line); border-radius: 
   background: var(--panel); color: var(--text); padding: 16px 20px; }
 dialog.dialog::backdrop { background: rgba(0, 0, 0, .4); }
 dialog.dialog p { margin: 0 0 10px; }
+
+/* ---------- undo toast, bulk actions, card states ---------- */
+.toast { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 2000;
+  display: flex; align-items: center; gap: 12px; max-width: calc(100vw - 32px); padding: 10px 14px;
+  background: var(--text); color: var(--bg); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.25); font-size: .9rem; }
+.toast[hidden] { display: none; }
+.toast button { background: transparent; color: inherit; border-color: currentColor; padding: 3px 10px; }
+.toast button.link { border: none; opacity: .7; }
+.bulkbar { position: sticky; top: 0; z-index: 5; background: var(--panel); border: 1px solid var(--accent);
+  border-radius: 8px; padding: 8px 12px; margin: 8px 0; }
+.bulkbar[hidden] { display: none; }
+.bulkbar .row { margin-top: 0; }
+.bulkbar .row + .row, .bulkbar #bulkFE:not(:empty) { margin-top: 8px; }
+button.danger { color: var(--bad); border-color: var(--bad); }
+.cards .sel, .cards th.sel { width: 22px; padding-right: 0; }
+.cards tr.selected > td { background: var(--bg); }
+.cards tr.suspended .name, .cards tr.suspended .thumb img { opacity: .55; }
+.editcard { margin-top: 12px; }
+.editcard h3 { margin-top: 0; }

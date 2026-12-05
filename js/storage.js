@@ -3,7 +3,9 @@
 //
 // Data model (designed to merge cleanly across devices):
 //   decks:    { [deckId]: { id, name, mode, newPerDay, updatedAt, deleted?, filters?,
-//                           cards: { [taxonId]: { addedAt, updatedAt, removed?, allowMultiPhoto?, filters?, flagged? } } } }
+//                           cards: { [taxonId]: { addedAt, updatedAt, removed?, allowMultiPhoto?, filters?, flagged?,
+//                                                       suspended?, resetAt? } } } }
+//             (suspended: left out of study; resetAt: reviews up to this time are ignored, i.e. progress reset)
 //             (filters: photo filters, see filters.js)
 //             → merged last-write-wins per deck field-group and per card.
 //   reviews:  append-only log [{ id, deckId, taxonId, ts, grade, obsId, obsIds?, retry?, mode }]
@@ -97,6 +99,7 @@ const Store = (() => {
         continue;
       }
       d.cards[id] = { addedAt: now, updatedAt: now, allowMultiPhoto: c ? !!c.allowMultiPhoto : false };
+      if (c && c.resetAt) d.cards[id].resetAt = c.resetAt; // a re-added card keeps its earlier reset
       if (Filters.clean(filters)) d.cards[id].filters = Filters.clean(filters);
       added++;
     }
@@ -110,6 +113,89 @@ const Store = (() => {
     save();
   }
   const removeCard = (deckId, taxonId) => updateCard(deckId, taxonId, { removed: true });
+
+  /** Same patch on several cards, saved once. */
+  function updateCards(deckId, taxonIds, patch) {
+    const d = data.decks[deckId];
+    const now = Date.now();
+    for (const id of taxonIds) if (d.cards[id]) Object.assign(d.cards[id], patch, { updatedAt: now });
+    save();
+  }
+
+  // ---------- undo support ----------
+  /** Copies of card entries as they are now (entry null if the deck has no such card), for restoreCards. */
+  function snapshotCards(deckId, taxonIds) {
+    const d = data.decks[deckId];
+    return taxonIds.map(id => ({ deckId, taxonId: Number(id),
+      entry: d && d.cards[id] ? JSON.parse(JSON.stringify(d.cards[id])) : null }));
+  }
+  /** Put cards back the way a snapshot recorded them (newer timestamp, so the restore wins when syncing). */
+  function restoreCards(snaps) {
+    const now = Date.now();
+    for (const { deckId, taxonId, entry } of snaps) {
+      const d = data.decks[deckId];
+      if (!d) continue;
+      if (entry) d.cards[taxonId] = Object.assign({}, entry, { updatedAt: now });
+      else if (d.cards[taxonId]) d.cards[taxonId] = Object.assign({}, d.cards[taxonId], { removed: true, updatedAt: now });
+    }
+    save();
+  }
+
+  /** Card settings that travel with a card when it's moved, copied or duplicated. */
+  const portable = c => {
+    const out = { allowMultiPhoto: !!c.allowMultiPhoto };
+    for (const k of ['filters', 'suspended', 'flagged']) if (c[k]) out[k] = JSON.parse(JSON.stringify(c[k]));
+    return out;
+  };
+
+  /**
+   * Move or copy cards to another deck. Moving brings the card's review history (copied into the
+   * target deck) and removes it from the source; copying starts it fresh. Cards already in the
+   * target deck are skipped. Returns { done, skipped } (taxon ids).
+   */
+  function transferCards(fromId, toId, taxonIds, { move }) {
+    const from = data.decks[fromId], to = data.decks[toId];
+    const now = Date.now();
+    const done = [], skipped = [];
+    for (const id of taxonIds) {
+      const src = from.cards[id];
+      if (!src || src.removed) continue;
+      if (to.cards[id] && !to.cards[id].removed) { skipped.push(Number(id)); continue; }
+      const card = Object.assign({ addedAt: now, updatedAt: now }, portable(src));
+      if (move) {
+        const have = new Set(data.reviews.filter(r => r.deckId === toId && r.taxonId === Number(id)).map(r => r.ts));
+        for (const r of data.reviews.filter(r => r.deckId === fromId && r.taxonId === Number(id) && r.ts > (src.resetAt || 0))) {
+          if (!have.has(r.ts)) data.reviews.push(Object.assign({}, r, { id: uuid(), deckId: toId }));
+        }
+        from.cards[id] = Object.assign({}, src, { removed: true, updatedAt: now });
+      } else {
+        card.resetAt = now; // a fresh start, even if the target deck once had this card
+      }
+      to.cards[id] = card;
+      done.push(Number(id));
+    }
+    data.reviews.sort((a, b) => a.ts - b.ts);
+    save();
+    return { done, skipped };
+  }
+
+  /** New deck with the same settings and cards (card settings kept, no review history, no flags). */
+  function duplicateDeck(id) {
+    const src = data.decks[id];
+    const now = Date.now();
+    const copy = JSON.parse(JSON.stringify(src));
+    Object.assign(copy, { id: uuid(), name: `${src.name} (copy)`, createdAt: now, updatedAt: now, cards: {} });
+    delete copy.deleted;
+    for (const [tid, c] of Object.entries(src.cards)) {
+      if (c.removed) continue;
+      const card = Object.assign({ addedAt: c.addedAt || now, updatedAt: now }, portable(c));
+      delete card.flagged;
+      copy.cards[tid] = card;
+    }
+    data.decks[copy.id] = copy;
+    save();
+    return copy;
+  }
 
   // ---------- reviews ----------
   function addReview(r) {
@@ -197,7 +283,8 @@ const Store = (() => {
 
   return {
     listDecks, getDeck, createDeck, updateDeck, deleteDeck,
-    deckCards, addCards, updateCard, removeCard,
+    deckCards, addCards, updateCard, updateCards, removeCard,
+    snapshotCards, restoreCards, transferCards, duplicateDeck,
     addReview, reviewsFor, allReviews,
     blockObservation, isBlocked,
     getTaxon, allTaxa, putTaxa, getSettings, updateSettings,

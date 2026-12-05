@@ -253,9 +253,55 @@ function similarCandidates(deckId) {
 /** Card filters that drop both the card's own and the deck's filters. */
 const NO_FILTERS = { noDeckPlace: true, noDeckFilters: true };
 
+// ---------- undo toast ----------
+// Destructive actions happen at once and show "… · Undo" for a few seconds (Ctrl+Z works too).
+// Undo functions restore the data; then the current view redraws itself via refreshView.
+let refreshView = () => {};
+let toastUndo = null, toastTimer = null;
+function hideToast() {
+  const el = document.getElementById('toast');
+  if (el) el.hidden = true;
+  toastUndo = null;
+  clearTimeout(toastTimer);
+}
+function toast(msg, undo = null) {
+  let el = document.getElementById('toast');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'toast';
+    el.className = 'toast';
+    el.setAttribute('role', 'status');
+    document.body.appendChild(el);
+  }
+  el.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button data-act="undo">Undo</button>' : ''}
+    <button class="link" data-act="dismiss" aria-label="Dismiss">✕</button>`;
+  el.hidden = false;
+  toastUndo = undo;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(hideToast, 8000);
+  el.querySelector('[data-act=dismiss]').onclick = hideToast;
+  if (undo) el.querySelector('[data-act=undo]').onclick = runUndo;
+}
+function runUndo() {
+  const undo = toastUndo;
+  hideToast();
+  if (!undo) return;
+  undo();
+  refreshView();
+  toast('Undone.');
+}
+document.addEventListener('keydown', e => {
+  if (!toastUndo || !(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'z' || e.shiftKey) return;
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return; // leave text undo alone
+  e.preventDefault();
+  runUndo();
+});
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
 // ---------- router ----------
 function route() {
   if (viewCleanup) { viewCleanup(); viewCleanup = null; }
+  refreshView = () => {};
   const parts = (location.hash.slice(1) || '/').split('/').filter(Boolean);
   window.scrollTo(0, 0);
   if (parts[0] === 'deck' && parts[1]) return viewDeck(parts[1]);
@@ -282,6 +328,7 @@ function viewHome() {
       <td><a href="#/deck/${d.id}">${esc(d.name)}</a></td>
       <td class="num due">${s.due.length}</td><td class="num new">${s.newLeft}</td><td class="num">${s.total}</td>
       <td class="right nowrap">${n ? `<a class="button primary" href="#/study/${d.id}">Study</a>` : '<span class="muted">Done</span>'}
+        <button class="small" data-dup="${d.id}" title="Copy this deck's settings and cards into a new deck (without review history)">Duplicate</button>
         <button class="small" data-delete="${d.id}" title="Delete this deck">Delete</button></td>
     </tr>`;
   }).join('');
@@ -346,13 +393,21 @@ function viewHome() {
   };
   updateSel();
 
+  refreshView = viewHome;
   app.querySelectorAll('[data-delete]').forEach(b => b.onclick = () => {
     const d = Store.getDeck(b.dataset.delete);
     if (!d) return;
     const n = Store.deckCards(d.id).length;
-    if (!confirm(`Delete the deck “${d.name}” (${n} card${n === 1 ? '' : 's'})?`)) return;
     Store.deleteDeck(d.id);
     viewHome();
+    toast(`Deleted the deck “${d.name}” (${plural(n, 'card')}).`, () => Store.updateDeck(d.id, { deleted: false }));
+  });
+  app.querySelectorAll('[data-dup]').forEach(b => b.onclick = () => {
+    const src = Store.getDeck(b.dataset.dup);
+    if (!src) return;
+    const copy = Store.duplicateDeck(src.id);
+    viewHome();
+    toast(`Made “${copy.name}”, a copy of “${src.name}” without review history.`, () => Store.deleteDeck(copy.id));
   });
   $('#newDeck').onsubmit = e => {
     e.preventDefault();
@@ -529,6 +584,8 @@ function viewDeck(deckId) {
       <div class="row spread"><h2>Cards <span id="cardCount" class="muted"></span></h2>
         <div class="row"><span id="flaggedLink"></span><button id="checkPhotos" title="Fetch a sample of observations for each card to see how many eligible photos exist">Check photo supply</button></div></div>
       <div id="lowNote"></div>
+      <p class="muted small">Tick cards (Shift+click for a range) to flag, suspend, move, copy, reset or remove several at once.</p>
+      <div id="bulkBar" class="bulkbar" hidden></div>
       <div id="cards"></div>
     </section>
 
@@ -824,8 +881,123 @@ function viewDeck(deckId) {
     return `<div class="small fsum">New together with ${others}</div>`;
   }
 
+  // --- selection & bulk actions ---
+  const selected = new Set();
+  let lastClicked = null;
+  refreshView = () => { if ($('#cards')) renderCards(); };
+
+  /** Run a change on some cards, redraw, and offer to undo it. */
+  function undoable(ids, msg, change, extraUndo = () => {}) {
+    const snap = Store.snapshotCards(deckId, ids);
+    change();
+    renderCards();
+    toast(msg, () => { Store.restoreCards(snap); extraUndo(); });
+  }
+  const nameOf = id => labelOf(Store.getTaxon(id) || { name: `Taxon ${id}` });
+  const what = ids => ids.length === 1 ? `“${nameOf(ids[0])}”` : plural(ids.length, 'card');
+
+  function renderBulkBar() {
+    const bar = $('#bulkBar');
+    const ids = [...selected];
+    const all = Store.deckCards(deckId);
+    if (selAllBox()) {
+      selAllBox().checked = ids.length > 0 && ids.length === all.length;
+      selAllBox().indeterminate = ids.length > 0 && ids.length < all.length;
+    }
+    if (!ids.length) { bar.hidden = true; bar.innerHTML = ''; return; }
+    const sel = all.filter(c => selected.has(c.taxonId));
+    const others = Store.listDecks().filter(d => d.id !== deckId);
+    bar.hidden = false;
+    bar.innerHTML = `
+      <div class="row tight">
+        <b>${ids.length} selected</b>
+        ${sel.some(c => !c.flagged) ? '<button class="small" data-bulk="flag">⚑ Flag</button>' : ''}
+        ${sel.some(c => c.flagged) ? '<button class="small" data-bulk="unflag">Unflag</button>' : ''}
+        ${sel.some(c => !c.suspended) ? '<button class="small" data-bulk="suspend" title="Keep in the deck but leave out of study">Suspend</button>' : ''}
+        ${sel.some(c => c.suspended) ? '<button class="small" data-bulk="unsuspend">Unsuspend</button>' : ''}
+        <button class="small" data-bulk="filters">Set filters…</button>
+        <button class="small" data-bulk="reset" title="Forget the review history so the cards start over as new">Reset progress</button>
+        <button class="small danger" data-bulk="remove">Remove</button>
+        <button class="link small" data-bulk="clear">Clear selection</button>
+      </div>
+      <div class="row tight">
+        <select data-bulk="target" aria-label="Deck to move or copy to">
+          <option value="">Move or copy to…</option>
+          ${others.map(d => `<option value="${d.id}">${esc(d.name)}</option>`).join('')}
+          <option value="__new">New deck…</option>
+        </select>
+        <button class="small" data-bulk="move" title="Move to that deck, with review history">Move</button>
+        <button class="small" data-bulk="copy" title="Copy to that deck, starting fresh">Copy</button>
+      </div>
+      <div id="bulkFE"></div>`;
+  }
+  const selAllBox = () => $('#cardSelAll');
+
+  function bulkAction(act) {
+    const ids = [...selected];
+    if (!ids.length) return;
+    const n = what(ids);
+    switch (act) {
+      case 'clear': selected.clear(); renderCards(); break;
+      case 'flag': undoable(ids, `Flagged ${n}.`, () => Store.updateCards(deckId, ids, { flagged: Date.now() })); break;
+      case 'unflag': undoable(ids, `Unflagged ${n}.`, () => Store.updateCards(deckId, ids, { flagged: null })); break;
+      case 'suspend': undoable(ids, `Suspended ${n}. ${ids.length === 1 ? 'It stays' : 'They stay'} in the deck but won't come up in study.`,
+        () => Store.updateCards(deckId, ids, { suspended: Date.now() })); break;
+      case 'unsuspend': undoable(ids, `Unsuspended ${n}.`, () => Store.updateCards(deckId, ids, { suspended: null })); break;
+      case 'reset': undoable(ids, `Reset progress on ${n}; ${ids.length === 1 ? 'it starts' : 'they start'} over as new.`,
+        () => Store.updateCards(deckId, ids, { resetAt: Date.now() })); break;
+      case 'remove':
+        undoable(ids, `Removed ${n} from the deck.`, () => { Store.updateCards(deckId, ids, { removed: true }); selected.clear(); });
+        break;
+      case 'filters': openBulkFilters(ids); break;
+      case 'move': case 'copy': transfer(ids, act === 'move'); break;
+    }
+  }
+
+  function openBulkFilters(ids) {
+    const host = $('#bulkFE');
+    if (host.innerHTML) { host.innerHTML = ''; return; }
+    host.innerHTML = `<div class="fe-host"></div>
+      <div class="row"><button class="primary small" data-bulk="fsave">Set these filters on ${plural(ids.length, 'card')}</button>
+        <button class="small" data-bulk="fclear">Clear the filters of ${plural(ids.length, 'card')}</button>
+        <button class="small" data-bulk="fcancel">Cancel</button></div>`;
+    const ed = filterEditor($('.fe-host', host), null, { deckFilters: Store.getDeck(deckId).filters });
+    host.onclick = e => {
+      const act = e.target.dataset.bulk;
+      if (act === 'fsave') undoable(ids, `Set photo filters on ${what(ids)}.`, () => Store.updateCards(deckId, ids, { filters: ed.get() }));
+      else if (act === 'fclear') undoable(ids, `Cleared the photo filters of ${what(ids)}.`, () => Store.updateCards(deckId, ids, { filters: null }));
+      else if (act === 'fcancel') host.innerHTML = '';
+    };
+  }
+
+  function transfer(ids, move) {
+    let target = $('[data-bulk=target]').value;
+    if (!target) { toast('Choose a deck to move or copy to first.'); $('[data-bulk=target]').focus(); return; }
+    let created = null;
+    if (target === '__new') {
+      const name = (prompt('Name for the new deck') || '').trim();
+      if (!name) return;
+      created = Store.createDeck(name);
+      target = created.id;
+    }
+    const snap = [...Store.snapshotCards(deckId, ids), ...Store.snapshotCards(target, ids)];
+    const { done, skipped } = Store.transferCards(deckId, target, ids, { move });
+    const to = Store.getDeck(target).name;
+    if (move) done.forEach(id => selected.delete(id));
+    renderCards();
+    const msg = (done.length ? `${move ? 'Moved' : 'Copied'} ${what(done)} to “${to}”.` : `Nothing ${move ? 'moved' : 'copied'}.`) +
+      (skipped.length ? ` ${plural(skipped.length, 'card')} ${skipped.length === 1 ? 'was' : 'were'} already there and left as ${skipped.length === 1 ? 'it was' : 'they were'}.` : '');
+    toast(msg, done.length || created ? () => { Store.restoreCards(snap); if (created) Store.deleteDeck(created.id); } : null);
+  }
+
+  $('#bulkBar').addEventListener('click', e => {
+    const act = e.target.dataset.bulk;
+    if (act && e.target.tagName === 'BUTTON' && !e.target.closest('#bulkFE')) bulkAction(act);
+  });
+
   function renderCards() {
     const cards = Store.deckCards(deckId).sort((a, b) => a.addedAt - b.addedAt);
+    for (const id of [...selected]) if (!cards.some(c => c.taxonId === id)) selected.delete(id);
     const states = Scheduler.states(deckId);
     const plan = Scheduler.summary(deckId);
     const similarOn = Store.getDeck(deckId).order === 'similar';
@@ -837,7 +1009,8 @@ function viewDeck(deckId) {
     const rows = cards.map(c => {
       const t = Store.getTaxon(c.taxonId) || { id: c.taxonId, name: `Taxon ${c.taxonId}` };
       const st = states.get(c.taxonId);
-      const status = !st ? '<span class="new">New</span>'
+      const status = c.suspended ? '<span class="muted">Suspended</span>'
+        : !st ? '<span class="new">New</span>'
         : st.due <= now ? '<span class="due">Due</span>'
         : `<span class="muted">in ${FSRS.formatDelay(st.due, now)}</span>`;
       const spec = cardSpec(c);
@@ -847,12 +1020,13 @@ function viewDeck(deckId) {
       const photos = !info ? '<span class="muted">—</span>'
         : `<span class="${low ? 'warn-inline' : ''}" title="${info.complete ? 'exact count' : 'estimated from a sample'}">${low ? '⚠ ' : ''}${info.complete ? '' : '~'}${info.estimate.toLocaleString()}</span>`;
       const own = Filters.clean(c.filters);
-      return `<tr data-id="${c.taxonId}">
+      return `<tr data-id="${c.taxonId}" class="${c.suspended ? 'suspended' : ''} ${selected.has(c.taxonId) ? 'selected' : ''}">
+        <td class="sel"><input type="checkbox" data-act="sel" ${selected.has(c.taxonId) ? 'checked' : ''} aria-label="Select ${esc(labelOf(t))}"></td>
         <td class="thumb">${t.thumb ? `<img src="${esc(t.thumb)}" alt="">` : ''}</td>
-        <td>${nameHtml(t)}${t.family ? `<div class="muted small">${esc(t.family)}</div>` : ''}${cardFilterHtml(c, spec)}${similarOn ? groupHtml(c, st, plan) : ''}</td>
+        <td class="name">${nameHtml(t)}${t.family ? `<div class="muted small">${esc(t.family)}</div>` : ''}${cardFilterHtml(c, spec)}${similarOn ? groupHtml(c, st, plan) : ''}</td>
         <td>${status}</td>
         <td class="num">${photos}</td>
-        <td><label class="small" title="Also use observations with more than one photo (first eligible photo is shown)">
+        <td class="opts"><label class="small" title="Also use observations with more than one photo (first eligible photo is shown)">
           <input type="checkbox" data-act="multi" ${c.allowMultiPhoto ? 'checked' : ''}> multi-photo obs</label>
           <button class="small" data-act="filters" title="Photo filters for this card">Filters${own ? ' ●' : ''}</button></td>
         <td class="right nowrap"><button class="small flagbtn ${c.flagged ? 'on' : ''}" data-act="flag"
@@ -862,7 +1036,7 @@ function viewDeck(deckId) {
       </tr>`;
     }).join('');
     $('#cards').innerHTML = cards.length
-      ? `<table class="list cards"><thead><tr><th></th><th>Taxon</th><th>Status</th><th class="num">Eligible photos</th><th>Photos</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
+      ? `<table class="list cards"><thead><tr><th class="sel"><input type="checkbox" id="cardSelAll" aria-label="Select all cards"></th><th></th><th>Taxon</th><th>Status</th><th class="num">Eligible photos</th><th>Photos</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
       : '<p class="muted">No cards yet. Add some taxa above.</p>';
     $('#lowNote').innerHTML = lowCount ? `<div class="warn">${lowCount} card${lowCount > 1 ? 's have' : ' has'} fewer than
       ${Photos.LOW_THRESHOLD} eligible observations, so you'll see repeats. Including multi-photo observations or
@@ -873,6 +1047,11 @@ function viewDeck(deckId) {
         const info = Photos.cachedInfo(cardSpec(c));
         if (info && info.low && !c.allowMultiPhoto) Store.updateCard(deckId, c.taxonId, { allowMultiPhoto: true });
       }
+      renderCards();
+    };
+    renderBulkBar();
+    if (selAllBox()) selAllBox().onchange = e => {
+      for (const c of cards) { if (e.target.checked) selected.add(c.taxonId); else selected.delete(c.taxonId); }
       renderCards();
     };
     const s = plan;
@@ -887,7 +1066,7 @@ function viewDeck(deckId) {
     const card = Store.deckCards(deckId).find(c => c.taxonId === id);
     const tr = document.createElement('tr');
     tr.className = 'fe-tr';
-    tr.innerHTML = `<td colspan="6"><div class="fe-host"></div>
+    tr.innerHTML = `<td colspan="7"><div class="fe-host"></div>
       <div class="row"><button class="primary" data-act="fsave">Save filters</button>
         <button data-act="fclear">Clear this card's filters</button><button data-act="fcancel">Cancel</button></div></td>`;
     row.after(tr);
@@ -906,7 +1085,24 @@ function viewDeck(deckId) {
     const row = e.target.closest('tr[data-id]');
     if (!row) return;
     const id = +row.dataset.id;
-    if (e.target.dataset.act === 'remove') { Store.removeCard(deckId, id); renderCards(); }
+    if (e.target.dataset.act === 'sel') {
+      // Shift+click selects the range from the last ticked row.
+      const ids = $$('tr[data-id]', $('#cards')).map(r => +r.dataset.id);
+      const range = e.shiftKey && lastClicked !== null && ids.includes(lastClicked)
+        ? ids.slice(Math.min(ids.indexOf(lastClicked), ids.indexOf(id)), Math.max(ids.indexOf(lastClicked), ids.indexOf(id)) + 1)
+        : [id];
+      for (const x of range) { if (e.target.checked) selected.add(x); else selected.delete(x); }
+      lastClicked = id;
+      $$('tr[data-id]', $('#cards')).forEach(r => {
+        const on = selected.has(+r.dataset.id);
+        r.classList.toggle('selected', on);
+        $('[data-act=sel]', r).checked = on;
+      });
+      renderBulkBar();
+    }
+    else if (e.target.dataset.act === 'remove') {
+      undoable([id], `Removed “${nameOf(id)}” from the deck.`, () => Store.removeCard(deckId, id));
+    }
     else if (e.target.dataset.act === 'flag') {
       const c = Store.deckCards(deckId).find(x => x.taxonId === id);
       Store.updateCard(deckId, id, { flagged: c && c.flagged ? null : Date.now() });
@@ -1208,7 +1404,10 @@ function viewStudy(requested) {
         ${several ? '' : '<button class="small" data-act="badphoto" data-i="0" title="Hide this observation forever (e.g. photo is unclear, shows a label, wrong subject)">Bad photo, don’t show again</button>'}
         <button class="small" data-act="skipcard">Skip this card for now</button>
         ${flagBtnHtml()}
-      </div>`;
+        <button class="small" data-act="editcard" title="Change this card's photo filters without leaving the session">Edit card</button>
+        <button class="small" data-act="removecard">Remove from deck</button>
+      </div>
+      <div id="editCard" class="panel editcard" hidden></div>`;
 
     $$('img[data-i]', stage).forEach(img => {
       const i = +img.dataset.i;
@@ -1407,12 +1606,55 @@ function viewStudy(requested) {
         Store.updateCard(cur.deckId, cur.card.taxonId, { flagged: cur.card.flagged });
         btn.outerHTML = flagBtnHtml();
         break;
+      case 'editcard':
+        toggleEditCard();
+        break;
+      case 'removecard': {
+        const c = cur;
+        const snap = Store.snapshotCards(c.deckId, [c.card.taxonId]);
+        Store.removeCard(c.deckId, c.card.taxonId);
+        toast(`Removed “${labelOf(c.taxon)}” from “${Store.getDeck(c.deckId).name}”.`, () => Store.restoreCards(snap));
+        loadNext(c.key);
+        break;
+      }
     }
   });
+
+  /** Inline editor for the current card: photo filters and multi-photo observations. */
+  function toggleEditCard() {
+    const box = $('#editCard');
+    if (!box.hidden) { box.hidden = true; box.innerHTML = ''; return; }
+    const c = cur;
+    const card = freshCard(c.card);
+    box.hidden = false;
+    box.innerHTML = `<h3>Edit “${esc(labelOf(c.taxon))}”</h3>
+      <div class="fe-host"></div>
+      <label class="small"><input type="checkbox" data-edit="multi" ${card.allowMultiPhoto ? 'checked' : ''}>
+        Also use observations with more than one photo</label>
+      <div class="row"><button class="primary small" data-edit="save">Save</button>
+        <button class="small" data-edit="cancel">Cancel</button></div>
+      <p class="muted small">Changes apply from this card's next review.</p>`;
+    const ed = filterEditor($('.fe-host', box), card.filters, {
+      taxon: c.taxon, deckFilters: Store.getDeck(c.deckId).filters,
+    });
+    box.onclick = e => {
+      const act = e.target.dataset.edit;
+      if (act === 'cancel') { box.hidden = true; box.innerHTML = ''; }
+      else if (act === 'save') {
+        const snap = Store.snapshotCards(c.deckId, [card.taxonId]);
+        const multi = $('[data-edit=multi]', box).checked;
+        Store.updateCard(c.deckId, card.taxonId, { filters: ed.get(), allowMultiPhoto: multi });
+        c.card.allowMultiPhoto = multi;
+        box.hidden = true; box.innerHTML = '';
+        toast(`Saved changes to “${labelOf(c.taxon)}”. They apply from its next review.`, () => Store.restoreCards(snap));
+      }
+    };
+  }
 
   function onKey(e) {
     if (!cur || e.ctrlKey || e.metaKey || e.altKey) return;
     if (document.querySelector('dialog[open]')) return; // the dialog handles its own keys
+    if (e.target.closest && e.target.closest('#editCard')) return; // typing or clicking in the card editor
     const inField = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
     if (!cur.revealed) {
       if (!inField && cur.mode.onKey && cur.mode.onKey(e, modeCtx())) e.preventDefault();
@@ -1423,6 +1665,7 @@ function viewStudy(requested) {
     else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); grade(cur.suggested || 3); }
   }
   document.addEventListener('keydown', onKey);
+  refreshView = () => updateCounts();
   viewCleanup = () => {
     document.removeEventListener('keydown', onKey);
     token++; cur = null; clearMaps();

@@ -73,6 +73,15 @@ separate storage. Connect both to sync them, or just use one.
 - **Photo supply warnings:** if a taxon has fewer than 10 eligible single-photo observations, you get a warning with a one-click option to include multi-photo observations for that card. The first photo with an allowed license is used. **Check photo supply** on the deck page checks every card in advance.
 - **Study several decks at once:** tick decks on the home page and press *Study*. Each card keeps its own deck's
   settings (review mode, map, filters), and new cards and reviews from the decks take turns.
+- **Managing cards and decks:**
+  - Removing cards, deleting decks and every bulk action happen at once and show an **Undo** bar for a few
+    seconds (Ctrl+Z works too).
+  - On a deck page, tick cards (Shift+click for a range) to flag or unflag, **suspend** (stay in the deck but never
+    come up in study), set photo filters, **reset progress** (start over as new), **move** to another deck (with
+    review history) or **copy** (starting fresh), or remove them.
+  - **Duplicate** a deck from the home page: same settings and cards, no review history.
+  - While studying, **Edit card** changes the current card's photo filters, and **Remove from deck** removes it,
+    without leaving the session.
 - **Flag cards** (⚐ on the study screen or the deck page) to come back to later. *Flagged cards* on the home page
   lists them across all decks; a deck page links to its own.
 - **"Bad photo, don't show again"** hides an observation permanently, e.g. a blurry shot, a specimen label, or the wrong subject.
@@ -98,7 +107,8 @@ separate storage. Connect both to sync them, or just use one.
 | `js/app.js` | UI (hash router: `#/`, `#/deck/:id`, `#/study/:id[,:id…]`, `#/flagged[/:deckId]`). |
 
 **Sync-ready data model.** Reviews are an append-only log with unique IDs, and card schedules
-are *derived* from the log, never stored. Decks and cards merge last-write-wins by timestamp.
+are *derived* from the log, never stored. Resetting a card's progress doesn't delete reviews: it stores a
+`resetAt` time on the card, and the scheduler ignores reviews from before it. Decks and cards merge last-write-wins by timestamp.
 So merging two devices just means unioning their logs; **Import** and `sync.js` both do this.
 A different backend (Dropbox, Supabase, etc.) would only need its own download/upload in `sync.js`.
 
