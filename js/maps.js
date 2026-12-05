@@ -134,8 +134,9 @@ const Maps = (() => {
     return () => { alive = false; map.remove(); };
   }
 
-  /** Answer side: the taxon's whole known distribution. Returns a cleanup fn. */
-  function answerMap(el, taxon, photo) {
+  /** Answer side: the taxon's whole known distribution, with the photo(s) marked. Returns a cleanup fn. */
+  function answerMap(el, taxon, photoOrPhotos) {
+    const photos = [].concat(photoOrPhotos);
     if (!available()) { el.hidden = true; return () => {}; }
     const map = L.map(el, { scrollWheelZoom: false, worldCopyJump: true });
     basemap().addTo(map);
@@ -150,8 +151,8 @@ const Maps = (() => {
       L.tileLayer(`${API}/taxon_ranges/${taxon.id}/{z}/{x}/{y}.png`, { opacity: 0.6, maxNativeZoom: 10 }).addTo(map);
     }
     L.tileLayer(`${API}/grid/{z}/{x}/{y}.png?taxon_id=${taxon.id}&verifiable=true`, { opacity: 0.9, maxNativeZoom: 18 }).addTo(map);
-    const loc = locationLayer(photo, { forAnswer: true });
-    if (loc) loc.addTo(map);
+    const locs = photos.map(p => locationLayer(p, { forAnswer: true })).filter(Boolean);
+    for (const l of locs) l.addTo(map);
     if (bounds) {
       map.fitBounds([[bounds.swlat, bounds.swlng], [bounds.nelat, bounds.nelng]], { padding: [10, 10], maxZoom: 8 });
     }
@@ -159,7 +160,7 @@ const Maps = (() => {
     if (legend) {
       legend.innerHTML = `<span class="key grid"></span> iNat observations` +
         (range ? ` <span class="key range"></span> range map` : ' <span class="muted">(no range map on iNat)</span>') +
-        (loc ? ` <span class="key here"></span> this photo` : '');
+        (locs.length ? ` <span class="key here"></span> ${photos.length > 1 ? 'these photos' : 'this photo'}` : '');
     }
     })();
     return () => { alive = false; map.remove(); };

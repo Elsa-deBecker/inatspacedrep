@@ -56,14 +56,22 @@ const groupOf = t => ({
   names: t.names || [t.name, t.commonName], sciNames: t.sciNames || [t.name], label: labelOf(t),
 });
 
-/** Input for Match.check: the card's taxon plus more-specific, excluded and broader taxa. */
-function answerGroups(taxon, photo, excluded) {
+/** Taxa more specific than the card that a photo's observation belongs to (e.g. its species, then subspecies). */
+const specificIds = (taxon, photo) =>
+  photo.taxon && photo.taxon.id !== taxon.id ? [...(photo.between || []), photo.taxon.id] : [];
+
+/**
+ * Input for Match.check: the card's taxon plus more-specific, excluded and broader taxa.
+ * With several photos, a more specific answer only counts if it fits all of them.
+ */
+function answerGroups(taxon, photos, excluded) {
+  photos = [].concat(photos);
+  const shared = specificIds(taxon, photos[0]).filter(id => photos.every(p => specificIds(taxon, p).includes(id)));
   const specific = [];
-  if (photo.taxon && photo.taxon.id !== taxon.id) {
-    for (const id of [...(photo.between || []), photo.taxon.id]) {
-      const t = NameCache.get(id) || (id === photo.taxon.id ? photo.taxon : null);
-      if (t) specific.push(groupOf(t));
-    }
+  for (const id of shared) {
+    const own = photos.map(p => p.taxon).find(t => t && t.id === id);
+    const t = NameCache.get(id) || own;
+    if (t) specific.push(groupOf(t));
   }
   return {
     card: groupOf(taxon),
@@ -251,7 +259,8 @@ function route() {
   const parts = (location.hash.slice(1) || '/').split('/').filter(Boolean);
   window.scrollTo(0, 0);
   if (parts[0] === 'deck' && parts[1]) return viewDeck(parts[1]);
-  if (parts[0] === 'study' && parts[1]) return viewStudy(parts[1]);
+  if (parts[0] === 'study' && parts[1]) return viewStudy(parts[1].split(','));
+  if (parts[0] === 'flagged') return viewFlagged(parts[1] || null);
   viewHome();
 }
 window.addEventListener('hashchange', route);
@@ -261,10 +270,15 @@ window.addEventListener('hashchange', route);
 // =====================================================================
 function viewHome() {
   const decks = Store.listDecks();
+  const sums = new Map(decks.map(d => [d.id, Scheduler.summary(d.id)]));
+  // Decks ticked for studying together (remembered on this device only).
+  const sel = new Set((Store.getCache('homeSel') || []).filter(id => sums.has(id)));
+  const flaggedN = decks.reduce((n, d) => n + Store.deckCards(d.id).filter(c => c.flagged).length, 0);
   const rows = decks.map(d => {
-    const s = Scheduler.summary(d.id);
+    const s = sums.get(d.id);
     const n = s.due.length + s.newLeft;
     return `<tr>
+      <td class="sel"><input type="checkbox" data-sel="${d.id}" ${sel.has(d.id) ? 'checked' : ''} aria-label="Select ${esc(d.name)}"></td>
       <td><a href="#/deck/${d.id}">${esc(d.name)}</a></td>
       <td class="num due">${s.due.length}</td><td class="num new">${s.newLeft}</td><td class="num">${s.total}</td>
       <td class="right nowrap">${n ? `<a class="button primary" href="#/study/${d.id}">Study</a>` : '<span class="muted">Done</span>'}
@@ -277,8 +291,12 @@ function viewHome() {
       <p class="muted">Learn to identify taxa from a fresh iNaturalist photo every review.</p></header>
     <section class="panel">
       <h2>Decks</h2>
-      ${decks.length ? `<table class="list"><thead><tr><th>Deck</th><th class="num">Due</th><th class="num">New</th><th class="num">Cards</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
+      ${decks.length ? `<table class="list"><thead><tr><th class="sel"><input type="checkbox" id="selAll" title="Select all" aria-label="Select all decks"></th>
+        <th>Deck</th><th class="num">Due</th><th class="num">New</th><th class="num">Cards</th><th></th></tr></thead><tbody>${rows}</tbody></table>
+        <div class="row"><button id="studySel" class="primary" disabled>Study selected</button>
+          <span class="muted small" id="selInfo">Tick decks to study them together in one session.</span></div>`
         : '<p class="muted">No decks yet. Create one to get started.</p>'}
+      ${flaggedN ? `<p><a href="#/flagged">⚑ Flagged cards (${flaggedN})</a></p>` : ''}
       <form id="newDeck" class="row">
         <input name="name" placeholder="New deck name, e.g. “Bay Area oaks”" required>
         <button class="primary">Create deck</button>
@@ -301,6 +319,32 @@ function viewHome() {
       </div>
     </section>
     <footer class="muted small">Photos come from research-grade iNaturalist observations licensed CC0, CC BY, or CC BY-NC, credited on every card.</footer>`;
+
+  function updateSel() {
+    const btn = $('#studySel');
+    if (!btn) return;
+    const ids = decks.map(d => d.id).filter(id => sel.has(id));
+    const due = ids.reduce((n, id) => n + sums.get(id).due.length, 0);
+    const fresh = ids.reduce((n, id) => n + sums.get(id).newLeft, 0);
+    btn.disabled = !ids.length || !(due + fresh);
+    btn.textContent = ids.length ? `Study ${ids.length} deck${ids.length > 1 ? 's' : ''} (${due} due, ${fresh} new)` : 'Study selected';
+    $('#selAll').checked = ids.length === decks.length;
+    $('#selAll').indeterminate = ids.length > 0 && ids.length < decks.length;
+    Store.setCache('homeSel', ids);
+  }
+  app.querySelectorAll('[data-sel]').forEach(c => c.onchange = () => {
+    if (c.checked) sel.add(c.dataset.sel); else sel.delete(c.dataset.sel);
+    updateSel();
+  });
+  if ($('#selAll')) $('#selAll').onchange = e => {
+    for (const d of decks) { if (e.target.checked) sel.add(d.id); else sel.delete(d.id); }
+    app.querySelectorAll('[data-sel]').forEach(c => { c.checked = e.target.checked; });
+    updateSel();
+  };
+  if ($('#studySel')) $('#studySel').onclick = () => {
+    location.hash = `#/study/${decks.map(d => d.id).filter(id => sel.has(id)).join(',')}`;
+  };
+  updateSel();
 
   app.querySelectorAll('[data-delete]').forEach(b => b.onclick = () => {
     const d = Store.getDeck(b.dataset.delete);
@@ -473,7 +517,7 @@ function viewDeck(deckId) {
 
     <section class="panel">
       <div class="row spread"><h2>Cards <span id="cardCount" class="muted"></span></h2>
-        <div class="row"><button id="checkPhotos" title="Fetch a sample of observations for each card to see how many eligible photos exist">Check photo supply</button></div></div>
+        <div class="row"><span id="flaggedLink"></span><button id="checkPhotos" title="Fetch a sample of observations for each card to see how many eligible photos exist">Check photo supply</button></div></div>
       <div id="lowNote"></div>
       <div id="cards"></div>
     </section>
@@ -736,6 +780,8 @@ function viewDeck(deckId) {
     const similarOn = Store.getDeck(deckId).order === 'similar';
     const now = Date.now();
     $('#cardCount').textContent = `(${cards.length})`;
+    const flagged = cards.filter(c => c.flagged).length;
+    $('#flaggedLink').innerHTML = flagged ? `<a class="button small" href="#/flagged/${deckId}">⚑ Flagged (${flagged})</a>` : '';
     let lowCount = 0;
     const rows = cards.map(c => {
       const t = Store.getTaxon(c.taxonId) || { id: c.taxonId, name: `Taxon ${c.taxonId}` };
@@ -758,7 +804,9 @@ function viewDeck(deckId) {
         <td><label class="small" title="Also use observations with more than one photo (first eligible photo is shown)">
           <input type="checkbox" data-act="multi" ${c.allowMultiPhoto ? 'checked' : ''}> multi-photo obs</label>
           <button class="small" data-act="filters" title="Photo filters for this card">Filters${own ? ' ●' : ''}</button></td>
-        <td class="right"><a class="button small" target="_blank" rel="noopener" href="https://www.inaturalist.org/taxa/${c.taxonId}">iNat ↗</a>
+        <td class="right nowrap"><button class="small flagbtn ${c.flagged ? 'on' : ''}" data-act="flag"
+            title="${c.flagged ? 'Flagged. Click to unflag' : 'Flag this card'}" aria-pressed="${!!c.flagged}">${c.flagged ? '⚑' : '⚐'}</button>
+          <a class="button small" target="_blank" rel="noopener" href="https://www.inaturalist.org/taxa/${c.taxonId}">iNat ↗</a>
           <button class="small" data-act="remove" title="Remove from deck">✕</button></td>
       </tr>`;
     }).join('');
@@ -808,6 +856,11 @@ function viewDeck(deckId) {
     if (!row) return;
     const id = +row.dataset.id;
     if (e.target.dataset.act === 'remove') { Store.removeCard(deckId, id); renderCards(); }
+    else if (e.target.dataset.act === 'flag') {
+      const c = Store.deckCards(deckId).find(x => x.taxonId === id);
+      Store.updateCard(deckId, id, { flagged: c && c.flagged ? null : Date.now() });
+      renderCards();
+    }
     else if (e.target.dataset.act === 'filters') openCardFilters(row, id);
   });
   $('#cards').addEventListener('change', e => {
@@ -842,24 +895,95 @@ function viewDeck(deckId) {
 }
 
 // =====================================================================
-// STUDY SESSION
+// FLAGGED CARDS
 // =====================================================================
-function viewStudy(deckId) {
-  const deck = Store.getDeck(deckId);
-  if (!deck) { location.hash = '#/'; return; }
-  const mode = ReviewModes.get(deck.mode);
-  const showMap = deck.showMap !== false;
-  const skip = new Set();
-  let cur = null;      // { card, taxon, photo, info, repeat, sameAsMissed, revealed, revealedAt, suggested }
-  let pending = null;  // { taxonId, promise } — the likely next card, prepared in the background
+function viewFlagged(onlyDeck) {
+  const decks = Store.listDecks().filter(d => !onlyDeck || d.id === onlyDeck);
+  const items = [];
+  for (const d of decks) for (const c of Store.deckCards(d.id)) if (c.flagged) items.push({ deck: d, card: c });
+  items.sort((a, b) => b.card.flagged - a.card.flagged);
+  const one = onlyDeck && decks[0];
+  const rows = items.map(({ deck, card }) => {
+    const t = Store.getTaxon(card.taxonId) || { id: card.taxonId, name: `Taxon ${card.taxonId}` };
+    return `<tr data-deck="${deck.id}" data-id="${card.taxonId}">
+      <td class="thumb">${t.thumb ? `<img src="${esc(t.thumb)}" alt="">` : ''}</td>
+      <td>${nameHtml(t)}${one ? '' : `<div class="small"><a href="#/deck/${deck.id}">${esc(deck.name)}</a></div>`}</td>
+      <td class="muted small nowrap">${new Date(card.flagged).toLocaleDateString()}</td>
+      <td class="right nowrap"><a class="button small" target="_blank" rel="noopener" href="https://www.inaturalist.org/taxa/${card.taxonId}">iNat ↗</a>
+        <button class="small" data-act="unflag">Unflag</button></td></tr>`;
+  }).join('');
+  app.innerHTML = `
+    <header class="top">
+      <a href="${one ? `#/deck/${one.id}` : '#/'}" class="back">← ${one ? esc(one.name) : 'Decks'}</a>
+      <h1>⚑ Flagged cards${one ? ` in ${esc(one.name)}` : ''}</h1>
+    </header>
+    <section class="panel">
+      ${items.length ? `<table class="list flaggedlist"><thead><tr><th></th><th>Taxon</th><th>Flagged</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
+        : '<p class="muted">No flagged cards. Flag a card from the study screen or the deck page.</p>'}
+      ${one ? '<p class="small"><a href="#/flagged">All flagged cards</a></p>' : ''}
+    </section>`;
+  app.querySelectorAll('[data-act=unflag]').forEach(b => b.onclick = () => {
+    const tr = b.closest('tr');
+    Store.updateCard(tr.dataset.deck, +tr.dataset.id, { flagged: null });
+    viewFlagged(onlyDeck);
+  });
+}
+
+// =====================================================================
+// STUDY SESSION (one deck, or several studied together)
+// =====================================================================
+const INTRO_PHOTOS = 4; // photos shown together the first time a card is introduced
+const GRADE_LABELS = ['Again', 'Hard', 'Good', 'Easy'];
+
+/**
+ * Modal shown when a photo is marked bad after the answer was revealed: should the review that
+ * just happened count? Resolves true to erase it (nothing is recorded).
+ */
+function askEraseReview() {
+  return new Promise(resolve => {
+    const dlg = document.createElement('dialog');
+    dlg.className = 'dialog';
+    dlg.innerHTML = `<form method="dialog">
+      <p><b>Photo hidden.</b> It won't be shown again.</p>
+      <p>Erase this review? It won't count, and the card comes back later with a different photo.
+        Or keep it and grade the card as usual.</p>
+      <div class="row"><button value="erase" class="primary">Erase this review</button>
+        <button value="keep" autofocus>Keep it and grade</button></div></form>`;
+    document.body.appendChild(dlg);
+    let done = false;
+    const finish = erase => {
+      if (done) return;
+      done = true;
+      if (dlg.open) dlg.close();
+      dlg.remove();
+      resolve(erase);
+    };
+    dlg.querySelectorAll('button[value]').forEach(b => b.onclick = e => { e.preventDefault(); finish(b.value === 'erase'); });
+    dlg.addEventListener('close', () => finish(false)); // Esc, or leaving the page
+    dlg.showModal();
+  });
+}
+
+function viewStudy(requested) {
+  const deckIds = requested.filter(id => Store.getDeck(id));
+  if (!deckIds.length) { location.hash = '#/'; return; }
+  const multi = deckIds.length > 1;
+  const modeOf = deckId => ReviewModes.get(Store.getDeck(deckId).mode);
+  const skip = new Set(); // keys ("deckId:taxonId") skipped for this session
+  // cur: { card (with deckId), deckId, key, mode, showMap, taxon, spec, photos, photo (= photos[0]), info,
+  //        repeat, retry, intro, pendingFresh, revealed, revealedAt, suggested }
+  let cur = null;
+  let pending = null;  // { key, promise } — the likely next card, prepared in the background
   let token = 0;       // guards against stale async loads
   let reviewed = 0;
   let mapCleanups = [];
 
+  const names = deckIds.map(id => esc(Store.getDeck(id).name));
   app.innerHTML = `
     <div class="study">
       <header class="studybar">
-        <a href="#/deck/${deckId}" class="back">← ${esc(deck.name)}</a>
+        ${multi ? `<span><a href="#/" class="back">← Decks</a> <span class="muted small">Studying ${names.join(', ')}</span></span>`
+          : `<a href="#/deck/${deckIds[0]}" class="back">← ${names[0]}</a>`}
         <span id="counts" class="muted"></span>
       </header>
       <div id="stage"></div>
@@ -873,52 +997,62 @@ function viewStudy(deckId) {
   }
 
   function updateCounts() {
-    const s = Scheduler.summary(deckId);
-    $('#counts').innerHTML = `<span class="due">${s.due.length} due</span> · <span class="new">${s.newLeft} new</span>` +
-      (s.soon.length ? ` · ${s.soon.length} learning` : '') + ` · ${reviewed} done`;
+    let due = 0, fresh = 0, soon = 0;
+    for (const id of deckIds) { const s = Scheduler.summary(id); due += s.due.length; fresh += s.newLeft; soon += s.soon.length; }
+    $('#counts').innerHTML = `<span class="due">${due} due</span> · <span class="new">${fresh} new</span>` +
+      (soon ? ` · ${soon} learning` : '') + ` · ${reviewed} done`;
   }
 
-  const freshCard = c => Store.deckCards(deckId).find(x => x.taxonId === c.taxonId) || c;
+  const freshCard = c => Object.assign({ deckId: c.deckId },
+    Store.deckCards(c.deckId).find(x => x.taxonId === c.taxonId) || c);
 
   /**
-   * Everything needed to show a card: taxon, a photo (download started), and map data.
-   * If the last review of this card was "Again", the same photo is shown again.
+   * Everything needed to show a card: taxon, photo(s) (downloads started), and map data.
+   * A card's first showing uses INTRO_PHOTOS photos. If the last review was "Again", the same
+   * photo(s) are shown again (a "retry").
    */
   async function prepare(card) {
+    const deckId = card.deckId;
+    const mode = modeOf(deckId);
+    const showMap = Store.getDeck(deckId).showMap !== false;
     await ensureTaxa([card.taxonId]);
     const taxon = Store.getTaxon(card.taxonId);
     const spec = Filters.spec(deckId, card);
-    let photo = null, info = null, repeat = false, sameAsMissed = false;
-    const last = Scheduler.lastReview(deckId, card.taxonId);
+    const st = Scheduler.states(deckId).get(card.taxonId) || null;
+    const intro = !st;
+    let photos = [], info = null, repeat = false, retry = false;
+    const last = st && st.lastReview;
     if (last && last.grade === 1 && last.obsId) {
-      try { photo = await Photos.byObs(spec, last.obsId); } catch { photo = null; }
-      if (photo) { sameAsMissed = true; info = Photos.cachedInfo(spec); }
+      const got = await Promise.all((last.obsIds || [last.obsId]).map(o => Photos.byObs(spec, o).catch(() => null)));
+      photos = got.filter(Boolean);
+      if (photos.length) { retry = true; info = Photos.cachedInfo(spec); }
     }
-    if (!photo) ({ photo, info, repeat } = await Photos.next(spec));
+    if (!photos.length) ({ photos, info, repeat } = await Photos.next(spec, { count: intro ? INTRO_PHOTOS : 1 }));
+    const photo = photos[0] || null;
     if (photo) {
-      Photos.preload(photo.url);
-      Maps.prefetch(card.taxonId, photo, showMap); // fire and forget
+      photos.forEach(p => Photos.preload(p.url));
+      Maps.prefetch(card.taxonId, photo, showMap && photos.length === 1); // fire and forget
       // Typed mode accepts more-specific answers (the species of a subspecies, etc.): get their names.
-      if (mode.id === 'typed' && photo.taxon && photo.taxon.id !== card.taxonId) {
-        await NameCache.ensure([...photo.between, photo.taxon.id]).catch(() => {});
-      }
+      const ids = [...new Set(photos.flatMap(p => specificIds(taxon, p)))];
+      if (mode.id === 'typed' && ids.length) await NameCache.ensure(ids).catch(() => {});
     }
-    return { card, taxon, spec, photo, info, repeat, sameAsMissed };
+    return { card, deckId, key: Scheduler.keyOf(card), mode, showMap, taxon, spec, photos, photo, info, repeat,
+      retry, intro, pendingFresh: !!(st && st.pendingFresh) && !retry };
   }
 
   /** Predict the next card and prepare it while the user looks at the current one. */
   function prepareNext() {
     if (!cur) return;
-    const next = Scheduler.nextCard(deckId, { avoid: cur.card.taxonId, skip });
-    if (!next || next.taxonId === cur.card.taxonId) { pending = null; return; }
+    const curKey = cur.key;
+    const next = Scheduler.nextCard(deckIds, { avoid: curKey, skip });
+    if (!next || Scheduler.keyOf(next) === curKey) { pending = null; return; }
+    const key = Scheduler.keyOf(next);
     const promise = prepare(next).catch(() => null);
-    pending = { taxonId: next.taxonId, promise };
+    pending = { key, promise };
     // Then warm the photo pool of the card after that, so it's quick too.
     promise.then(() => {
-      const s = Scheduler.summary(deckId);
-      const after = [...s.due, ...s.fresh.slice(0, s.newLeft)]
-        .find(c => c.taxonId !== next.taxonId && c.taxonId !== cur?.card.taxonId && !skip.has(c.taxonId));
-      if (after) ensureTaxa([after.taxonId]).then(() => Photos.warm(Filters.spec(deckId, after))).catch(() => {});
+      const after = Scheduler.nextCard(deckIds, { skip: new Set([...skip, key, curKey]) });
+      if (after) ensureTaxa([after.taxonId]).then(() => Photos.warm(Filters.spec(after.deckId, after))).catch(() => {});
     });
   }
 
@@ -930,25 +1064,36 @@ function viewStudy(deckId) {
     let prepared = null;
     const p = pending;
     pending = null;
-    if (p && p.taxonId !== avoid && Scheduler.isAvailable(deckId, p.taxonId, { skip })) {
+    if (p && p.key !== avoid && Scheduler.isAvailable(deckIds, p.key, { skip })) {
       stage.innerHTML = LOADING; // only visible if preparation hasn't finished yet
       prepared = await p.promise;
       if (my !== token) return;
     }
     if (!prepared) {
-      const card = Scheduler.nextCard(deckId, { avoid, skip });
+      const card = Scheduler.nextCard(deckIds, { avoid, skip });
       if (!card) return renderDone();
-      stage.innerHTML = LOADING;
-      try { prepared = await prepare(card); }
-      catch (e) {
-        if (my !== token) return;
-        stage.innerHTML = `<div class="panel"><p>Couldn't load from iNaturalist: ${esc(e.message)}</p>
-          <button class="primary" id="retry">Retry</button></div>`;
-        $('#retry').onclick = () => loadNext(avoid);
-        return;
-      }
-      if (my !== token) return;
+      return loadCard(card, my);
     }
+    show(prepared);
+  }
+
+  /** Prepare a specific card and show it (also used to redo the current card after erasing a review). */
+  async function loadCard(card, my = ++token) {
+    clearMaps();
+    stage.innerHTML = LOADING;
+    let prepared;
+    try { prepared = await prepare(card); }
+    catch (e) {
+      if (my !== token) return;
+      stage.innerHTML = `<div class="panel"><p>Couldn't load from iNaturalist: ${esc(e.message)}</p>
+        <button class="primary" id="retry">Retry</button></div>`;
+      $('#retry').onclick = () => loadCard(card);
+      return;
+    }
+    if (my === token) show(prepared);
+  }
+
+  function show(prepared) {
     prepared.card = freshCard(prepared.card);
     if (!prepared.photo) return renderNoPhoto(prepared.card, prepared.taxon, prepared.info);
     cur = Object.assign(prepared, { revealed: false });
@@ -956,11 +1101,25 @@ function viewStudy(deckId) {
     prepareNext();
   }
 
+  function setImage(img, photo) {
+    if (Photos.isLoaded(photo.url)) {
+      img.src = photo.url;
+    } else {
+      // Not downloaded yet: show the smaller version immediately, swap in the large one when ready.
+      img.src = photo.url.replace('/large.', '/medium.');
+      Photos.preload(photo.url).then(ok => { if (ok && img.isConnected) img.src = photo.url; });
+    }
+  }
+
+  const obsLink = (p, text) => `<a target="_blank" rel="noopener" href="https://www.inaturalist.org/observations/${p.obsId}"
+    title="Opens the observation on iNaturalist (shows its identification)">${text}</a>`;
+
   function renderCard() {
     clearMaps();
     stage.onclick = null;
-    const { photo, info, card, spec } = cur;
-    const withMap = showMap && photo.lat != null && Maps.available();
+    const { photos, photo, info, card, spec } = cur;
+    const several = photos.length > 1;
+    const withMap = cur.showMap && !several && photo.lat != null && Maps.available();
     const warnings = [];
     const filtered = !!Filters.clean(spec.eff);
     if (info && info.low && (!card.allowMultiPhoto || filtered)) {
@@ -969,16 +1128,25 @@ function viewStudy(deckId) {
         ${card.allowMultiPhoto ? '' : '<button data-act="broaden">Include multi-photo observations</button>'}
         ${filtered ? '<button data-act="unfilter">Remove photo filters for this card</button>' : ''}</div>`);
     }
-    if (cur.sameAsMissed) warnings.push(`<div class="note">Same photo as last time, since you missed it.</div>`);
+    if (cur.retry) warnings.push(`<div class="note">${several ? 'Same photos' : 'Same photo'} as last time, since you missed ${several ? 'them' : 'it'}.</div>`);
+    else if (cur.pendingFresh) warnings.push(`<div class="note">New photo. Identify this one correctly to finish learning this card for now.</div>`);
+    else if (cur.intro && several) warnings.push(`<div class="note">New card: ${photos.length} photos of the same taxon.</div>`);
     else if (cur.repeat) warnings.push(`<div class="note">You've seen every available photo of this taxon; this one is a repeat.</div>`);
 
+    const photoHtml = several
+      ? `<div class="photo-grid">${photos.map((p, i) => `
+          <figure class="photo">
+            <div class="photo-box"><img data-i="${i}" alt="Photo ${i + 1} to identify"></div>
+            <figcaption class="attrib">Photo ${esc(p.attribution)} · ${obsLink(p, 'observation ↗')} ·
+              <button class="link small" data-act="badphoto" data-i="${i}" title="Hide this observation forever">bad photo</button></figcaption>
+          </figure>`).join('')}</div>`
+      : `<figure class="photo">
+          <div class="photo-box"><img data-i="0" alt="Photo to identify"></div>
+          <figcaption class="attrib">Photo ${esc(photo.attribution)} · ${obsLink(photo, 'observation on iNaturalist ↗')}</figcaption>
+        </figure>`;
+
     stage.innerHTML = `
-      <figure class="photo">
-        <div class="photo-box"><img id="photo" alt="Photo to identify"></div>
-        <figcaption class="attrib">Photo ${esc(photo.attribution)} ·
-          <a target="_blank" rel="noopener" href="https://www.inaturalist.org/observations/${photo.obsId}"
-            title="Opens the observation on iNaturalist (shows its identification)">observation on iNaturalist ↗</a></figcaption>
-      </figure>
+      ${photoHtml}
       ${warnings.join('')}
       <div class="qrow ${withMap ? 'with-map' : ''}">
         ${withMap ? '<div class="qmap-wrap"><div id="qmap" class="qmap"></div><div class="map-caption muted small"></div></div>' : ''}
@@ -986,44 +1154,66 @@ function viewStudy(deckId) {
       </div>
       <div id="answer" class="answer" hidden></div>
       <div class="tools">
-        <button class="small" data-act="badphoto" title="Hide this observation forever (e.g. photo is unclear, shows a label, wrong subject)">Bad photo, never show again</button>
+        ${several ? '' : '<button class="small" data-act="badphoto" data-i="0" title="Hide this observation forever (e.g. photo is unclear, shows a label, wrong subject)">Bad photo, don’t show again</button>'}
         <button class="small" data-act="skipcard">Skip this card for now</button>
+        ${flagBtnHtml()}
       </div>`;
 
-    const img = $('#photo');
-    img.onerror = () => { Store.blockObservation(photo.obsId); loadSameCard(); };
-    if (Photos.isLoaded(photo.url)) {
-      img.src = photo.url;
-    } else {
-      // Not downloaded yet: show the smaller version immediately, swap in the large one when ready.
-      img.src = photo.url.replace('/large.', '/medium.');
-      Photos.preload(photo.url).then(ok => { if (ok && img.isConnected) img.src = photo.url; });
-    }
+    $$('img[data-i]', stage).forEach(img => {
+      const i = +img.dataset.i;
+      img.onerror = () => { Store.blockObservation(photos[i].obsId); replacePhoto(i); };
+      setImage(img, photos[i]);
+    });
 
     if (withMap) mapCleanups.push(Maps.questionMap($('#qmap'), photo));
-    mode.mount($('#prompt'), modeCtx());
+    cur.mode.mount($('#prompt'), modeCtx());
   }
+
+  const flagBtnHtml = () => cur.card.flagged
+    ? '<button class="small flagbtn on" data-act="flag" title="Click to unflag" aria-pressed="true">⚑ Flagged</button>'
+    : '<button class="small flagbtn" data-act="flag" title="Mark this card to look at later (see Flagged cards on the home page)" aria-pressed="false">⚐ Flag card</button>';
 
   function modeCtx() {
-    return { taxon: cur.taxon, photo: cur.photo, deckId, escape: esc, reveal,
-      answerGroups: answerGroups(cur.taxon, cur.photo, cur.spec.excluded) };
+    return { taxon: cur.taxon, photo: cur.photo, photos: cur.photos, deckId: cur.deckId, escape: esc, reveal,
+      answerGroups: answerGroups(cur.taxon, cur.photos, cur.spec.excluded) };
   }
 
-  function loadSameCard() {
-    // Fetch a different photo for the current card (e.g. after flagging a bad one).
-    const card = cur.card;
+  /** Swap one photo of the current card for a different one (e.g. after flagging a bad one). */
+  function replacePhoto(slot) {
+    const c = cur;
+    if (!c) return;
     const my = ++token;
     clearMaps();
     stage.innerHTML = '<div class="loading">Finding another photo…</div>';
-    Photos.next(cur.spec, { exclude: new Set([cur.photo.obsId]) })
+    Photos.next(c.spec, { exclude: new Set(c.photos.map(p => p.obsId)) })
       .then(res => {
         if (my !== token) return;
-        if (!res.photo) return renderNoPhoto(card, cur.taxon, res.info);
-        Photos.preload(res.photo.url);
-        Object.assign(cur, { photo: res.photo, info: res.info, repeat: res.repeat, sameAsMissed: false, revealed: false });
+        const photos = c.photos.slice();
+        if (res.photo) photos[slot] = res.photo; else photos.splice(slot, 1);
+        if (!photos.length) return renderNoPhoto(c.card, c.taxon, res.info);
+        Photos.preload(photos[0].url);
+        // A single missed photo that's replaced is no longer a retry; a set that keeps others still is.
+        Object.assign(c, { photos, photo: photos[0], info: res.info, repeat: slot === 0 ? res.repeat : c.repeat,
+          retry: c.retry && photos.length > 1, revealed: false });
+        cur = c;
         renderCard();
       })
       .catch(e => { if (my === token) stage.innerHTML = `<div class="panel">${esc(e.message)}</div>`; });
+  }
+
+  /**
+   * "Bad photo": hide it. Before the answer is revealed, just swap in another photo. After it's
+   * revealed (you've guessed and seen the answer), ask whether that review should count: erasing
+   * records nothing and moves on (the card comes back later); keeping leaves the grade buttons up.
+   */
+  async function badPhoto(slot) {
+    const c = cur;
+    Store.blockObservation(c.photos[slot].obsId);
+    if (!c.revealed) return replacePhoto(slot);
+    const erase = await askEraseReview();
+    if (cur !== c || !erase) return; // navigated away meanwhile, or keeping it: grade as usual
+    cur = null;
+    loadNext(c.key);
   }
 
   function reveal({ suggested = null, feedbackHtml = '' } = {}) {
@@ -1031,10 +1221,10 @@ function viewStudy(deckId) {
     cur.revealed = true;
     cur.revealedAt = Date.now();
     cur.suggested = suggested;
-    const { taxon: t, photo } = cur;
-    const obsT = photo.taxon && photo.taxon.id !== t.id ? photo.taxon : null;
-    const previews = Scheduler.preview(deckId, t.id);
-    const labels = ['Again', 'Hard', 'Good', 'Easy'];
+    const { taxon: t, photo, photos } = cur;
+    const several = photos.length > 1;
+    const obsTaxa = [...new Map(photos.filter(p => p.taxon && p.taxon.id !== t.id).map(p => [p.taxon.id, p.taxon])).values()];
+    const previews = Scheduler.preview(cur.deckId, t.id, { retry: cur.retry });
     $('#prompt').querySelectorAll('button').forEach(b => { b.disabled = true; });
     if (!feedbackHtml) $('#prompt').hidden = true;
     const ans = $('#answer');
@@ -1043,21 +1233,24 @@ function viewStudy(deckId) {
       ${feedbackHtml}
       <div class="reveal-name">${nameHtml(t)}</div>
       <div class="muted small">${[t.order, t.family].filter(Boolean).map(esc).join(' › ')}</div>
+      ${multi ? `<div class="muted small">Deck: ${esc(Store.getDeck(cur.deckId).name)}</div>` : ''}
       ${cur.spec.excluded.length ? `<div class="small fsum">Excluding ${cur.spec.excluded.map(Filters.taxonLabel).map(esc).join(', ')}
         (${cur.spec.excluded.length === 1 ? 'it has its' : 'they have their'} own card${cur.spec.excluded.length === 1 ? '' : 's'})</div>` : ''}
       ${Filters.summary(cur.spec.eff) ? `<div class="small fsum">Photos: ${esc(Filters.summary(cur.spec.eff))}</div>` : ''}
-      ${obsT ? `<div class="small">This observation: ${nameHtml({ name: obsT.name, commonName: obsT.commonName })}</div>` : ''}
+      ${obsTaxa.length ? `<div class="small">${several ? 'Observations include' : 'This observation'}: ${obsTaxa.map(o => nameHtml({ name: o.name, commonName: o.commonName })).join(', ')}</div>` : ''}
       <div class="links small">
-        <a target="_blank" rel="noopener" href="https://www.inaturalist.org/observations/${photo.obsId}">Observation ↗</a>
+        ${several ? '' : `<a target="_blank" rel="noopener" href="https://www.inaturalist.org/observations/${photo.obsId}">Observation ↗</a>`}
         <a target="_blank" rel="noopener" href="https://www.inaturalist.org/taxa/${t.id}">Taxon page ↗</a>
-        ${photo.observedOn ? `<span class="muted">Observed ${esc(photo.observedOn)}</span>` : ''}
+        ${!several && photo.observedOn ? `<span class="muted">Observed ${esc(photo.observedOn)}</span>` : ''}
       </div>
-      <div class="grades">${labels.map((l, i) => `
+      ${cur.retry ? '<p class="muted small">Getting this right brings the card back with a new photo in about a minute.</p>' : ''}
+      <div class="grades">${GRADE_LABELS.map((l, i) => `
         <button class="grade g${i + 1} ${suggested === i + 1 ? 'suggested' : ''}" data-grade="${i + 1}">
           <span>${l}</span><small>${previews[i]}</small><kbd>${i + 1}</kbd></button>`).join('')}</div>
       ${Maps.available() ? `<div class="amap-wrap"><div id="amap" class="amap"></div>
         <div class="map-legend small muted"></div></div>` : ''}`;
-    if (Maps.available()) mapCleanups.push(Maps.answerMap($('#amap'), t, photo));
+    // A first showing (several photos) gets iNat's plain taxon map; otherwise the photo's location is marked too.
+    if (Maps.available()) mapCleanups.push(Maps.answerMap($('#amap'), t, several ? [] : photos));
     const focusBtn = $(`.grade[data-grade="${suggested || 3}"]`, ans);
     if (focusBtn) focusBtn.focus({ preventScroll: true });
     $('.grades', ans).scrollIntoView({ block: 'nearest', behavior: 'smooth' });
@@ -1065,9 +1258,12 @@ function viewStudy(deckId) {
 
   function grade(g) {
     if (!cur || !cur.revealed) return;
-    Store.addReview({ deckId, taxonId: cur.card.taxonId, grade: g, obsId: cur.photo.obsId, mode: mode.id });
+    const rec = { deckId: cur.deckId, taxonId: cur.card.taxonId, grade: g, obsId: cur.photo.obsId, mode: cur.mode.id };
+    if (cur.photos.length > 1) rec.obsIds = cur.photos.map(p => p.obsId);
+    if (cur.retry) rec.retry = true;
+    Store.addReview(rec);
     reviewed++;
-    const prev = cur.card.taxonId;
+    const prev = cur.key;
     cur = null;
     loadNext(prev);
   }
@@ -1075,6 +1271,7 @@ function viewStudy(deckId) {
   function renderNoPhoto(card, taxon, info) {
     cur = null;
     clearMaps();
+    const deckId = card.deckId;
     const filtered = !!Filters.clean(Filters.spec(deckId, card).eff);
     stage.innerHTML = `<div class="panel">
       <p>No eligible photos found for ${taxon ? nameHtml(taxon) : 'this taxon'}
@@ -1089,7 +1286,7 @@ function viewStudy(deckId) {
       const act = e.target.dataset.act;
       if (act === 'broaden-now') Store.updateCard(deckId, card.taxonId, { allowMultiPhoto: true });
       else if (act === 'unfilter-now') Store.updateCard(deckId, card.taxonId, { filters: NO_FILTERS });
-      else if (act === 'skip-now') skip.add(card.taxonId);
+      else if (act === 'skip-now') skip.add(Scheduler.keyOf(card));
       else if (act === 'remove-now') Store.removeCard(deckId, card.taxonId);
       else return;
       stage.onclick = null;
@@ -1100,22 +1297,34 @@ function viewStudy(deckId) {
   function renderDone() {
     cur = null;
     clearMaps();
-    const st = Scheduler.states(deckId);
-    const s = Scheduler.summary(deckId);
     let nextDue = Infinity;
-    for (const c of Store.deckCards(deckId)) { const x = st.get(c.taxonId); if (x && x.due < nextDue) nextDue = x.due; }
-    const more = s.fresh.length - s.newLeft;
+    const waiting = new Map(); // deckId → new cards held back by the daily limit
+    for (const id of deckIds) {
+      const st = Scheduler.states(id);
+      const s = Scheduler.summary(id);
+      for (const c of Store.deckCards(id)) { const x = st.get(c.taxonId); if (x && x.due < nextDue) nextDue = x.due; }
+      if (s.fresh.length > s.newLeft) waiting.set(id, s.fresh.length - s.newLeft);
+    }
+    const more = [...waiting.values()].reduce((a, b) => a + b, 0);
+    const take = Math.min(10, more);
     stage.innerHTML = `<div class="panel done">
       <h2>All done for now 🎉</h2>
       <p>${reviewed} review${reviewed === 1 ? '' : 's'} this session.</p>
       ${nextDue < Infinity ? `<p class="muted">Next card is due in ${FSRS.formatDelay(nextDue, Date.now())}.</p>` : ''}
       ${more > 0 ? `<p class="muted">${more} new card${more === 1 ? '' : 's'} waiting (daily limit reached).
-        <button data-act="morenew">Study ${Math.min(10, more)} more new</button></p>` : ''}
+        <button data-act="morenew">Study ${take} more new</button></p>` : ''}
       ${skip.size ? `<p class="muted">${skip.size} card(s) skipped this session.</p>` : ''}
-      <a class="button primary" href="#/deck/${deckId}">Back to deck</a></div>`;
+      <a class="button primary" href="${multi ? '#/' : `#/deck/${deckIds[0]}`}">Back to ${multi ? 'decks' : 'deck'}</a></div>`;
     const b = $('[data-act=morenew]', stage);
     if (b) b.onclick = () => {
-      Store.updateDeck(deckId, { newPerDay: Store.getDeck(deckId).newPerDay + Math.min(10, more) });
+      // Share the extra new cards out between the decks that have some waiting, in turn.
+      const add = new Map();
+      for (let left = take; left > 0;) {
+        for (const [id, n] of waiting) {
+          if (left > 0 && (add.get(id) || 0) < n) { add.set(id, (add.get(id) || 0) + 1); left--; }
+        }
+      }
+      for (const [id, n] of add) Store.updateDeck(id, { newPerDay: Store.getDeck(id).newPerDay + n });
       loadNext();
     };
   }
@@ -1127,30 +1336,35 @@ function viewStudy(deckId) {
     if (btn.dataset.grade) return grade(+btn.dataset.grade);
     switch (btn.dataset.act) {
       case 'broaden':
-        Store.updateCard(deckId, cur.card.taxonId, { allowMultiPhoto: true });
+        Store.updateCard(cur.deckId, cur.card.taxonId, { allowMultiPhoto: true });
         cur.card.allowMultiPhoto = true;
         $('#lowWarn').innerHTML = 'Done. Multi-photo observations will be included from the next review of this card.';
         break;
       case 'unfilter':
-        Store.updateCard(deckId, cur.card.taxonId, { filters: NO_FILTERS });
+        Store.updateCard(cur.deckId, cur.card.taxonId, { filters: NO_FILTERS });
         $('#lowWarn').innerHTML = 'Done. This card ignores photo filters from its next review (it still excludes taxa that have their own cards).';
         break;
       case 'badphoto':
-        Store.blockObservation(cur.photo.obsId);
-        loadSameCard();
+        badPhoto(+btn.dataset.i || 0);
         break;
       case 'skipcard':
-        skip.add(cur.card.taxonId);
-        loadNext(cur.card.taxonId);
+        skip.add(cur.key);
+        loadNext(cur.key);
+        break;
+      case 'flag':
+        cur.card.flagged = cur.card.flagged ? null : Date.now();
+        Store.updateCard(cur.deckId, cur.card.taxonId, { flagged: cur.card.flagged });
+        btn.outerHTML = flagBtnHtml();
         break;
     }
   });
 
   function onKey(e) {
     if (!cur || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (document.querySelector('dialog[open]')) return; // the dialog handles its own keys
     const inField = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
     if (!cur.revealed) {
-      if (!inField && mode.onKey && mode.onKey(e, modeCtx())) e.preventDefault();
+      if (!inField && cur.mode.onKey && cur.mode.onKey(e, modeCtx())) e.preventDefault();
       return;
     }
     if (Date.now() - cur.revealedAt < 250) return; // avoid double-Enter accidents
@@ -1158,16 +1372,21 @@ function viewStudy(deckId) {
     else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); grade(cur.suggested || 3); }
   }
   document.addEventListener('keydown', onKey);
-  viewCleanup = () => { document.removeEventListener('keydown', onKey); token++; clearMaps(); };
+  viewCleanup = () => {
+    document.removeEventListener('keydown', onKey);
+    token++; cur = null; clearMaps();
+    $$('dialog.dialog').forEach(d => d.close());
+  };
 
   // Exclusions need every card's ancestry; older cached taxa lack it (fetched once, then synced).
   // "Similar together" also needs lookalike data for new cards before choosing today's.
   const startToken = token;
   stage.innerHTML = LOADING;
   (async () => {
-    await ensureTaxa(Store.deckCards(deckId).map(c => c.taxonId)).catch(() => {});
-    if (deck.order === 'similar') {
-      await Similar.ensure(deckId, similarCandidates(deckId), (i, n) => {
+    await ensureTaxa(deckIds.flatMap(id => Store.deckCards(id).map(c => c.taxonId))).catch(() => {});
+    for (const id of deckIds) {
+      if (Store.getDeck(id).order !== 'similar') continue;
+      await Similar.ensure(id, similarCandidates(id), (i, n) => {
         if (token === startToken && n) stage.innerHTML = `<div class="loading">Finding lookalikes among new cards: ${i} of ${n}…</div>`;
       }).catch(() => {});
     }

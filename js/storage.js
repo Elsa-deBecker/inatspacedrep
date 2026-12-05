@@ -3,10 +3,11 @@
 //
 // Data model (designed to merge cleanly across devices):
 //   decks:    { [deckId]: { id, name, mode, newPerDay, updatedAt, deleted?, filters?,
-//                           cards: { [taxonId]: { addedAt, updatedAt, removed?, allowMultiPhoto?, filters? } } } }
+//                           cards: { [taxonId]: { addedAt, updatedAt, removed?, allowMultiPhoto?, filters?, flagged? } } } }
 //             (filters: photo filters, see filters.js)
 //             → merged last-write-wins per deck field-group and per card.
-//   reviews:  append-only log [{ id, deckId, taxonId, ts, grade, obsId, mode }]
+//   reviews:  append-only log [{ id, deckId, taxonId, ts, grade, obsId, obsIds?, retry?, mode }]
+//             (obsIds: all photos shown, when more than one; retry: the photo was a re-show of one just missed)
 //             → merged by union on id. Card schedules are DERIVED from this log.
 //   blocked:  { [obsId]: { ts } }  photos the user flagged as unusable (union-merged)
 //   taxa:     { [taxonId]: taxon metadata } — a cache of iNat data, refetchable

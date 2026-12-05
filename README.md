@@ -52,7 +52,11 @@ separate storage. Connect both to sync them, or just use one.
   - On a narrower card, naming a broader group ("Anas" for a Mallard) is marked wrong as too general.
 - **Scheduling uses FSRS-4.5** (the algorithm modern Anki uses), with 90% target retention, an Anki-style 4am day boundary, and a configurable new-cards-per-day limit.
   - "Again" on a card you've never gotten right brings it back in 1 minute; on a card you'd learned, in 5 minutes.
-  - After an "Again", the card comes back with **the same photo**. Once you get it right, it goes back to fresh photos.
+  - After an "Again", the card comes back with **the same photo**. Getting that right doesn't finish the card: it
+    returns about a minute later with a **new photo**, and this repeats until you identify it correctly the first
+    time you see a new photo. Only those first-sight answers count toward FSRS; the re-shown photo is practice.
+  - A card's **first showing has 4 photos** of the taxon at once (a miss brings back the same 4). Its answer map shows
+    the taxon's iNat map (observations and range) without marking the photos.
   - Cards come in **random order** (reshuffled daily), "as added", or **similar together** (a per-deck setting).
   - *Similar together* introduces lookalikes on the same day. Similarity comes from iNat's misidentification data
     (how often each species was mistaken for the other, in the deck's place if it has one), counting only pairs
@@ -65,7 +69,13 @@ separate storage. Connect both to sync them, or just use one.
   - Answer side: the taxon's whole distribution (iNat's observation grid), plus iNat's range map when one exists.
 - **Fast card changes:** the next card (taxon, photo, map data) is prepared and its image downloaded while you're still looking at the current one.
 - **Photo supply warnings:** if a taxon has fewer than 10 eligible single-photo observations, you get a warning with a one-click option to include multi-photo observations for that card. The first photo with an allowed license is used. **Check photo supply** on the deck page checks every card in advance.
-- **"Bad photo, never show again"** hides an observation permanently, e.g. a blurry shot, a specimen label, or the wrong subject.
+- **Study several decks at once:** tick decks on the home page and press *Study*. Each card keeps its own deck's
+  settings (review mode, map, filters), and new cards and reviews from the decks take turns.
+- **Flag cards** (⚐ on the study screen or the deck page) to come back to later. *Flagged cards* on the home page
+  lists them across all decks; a deck page links to its own.
+- **"Bad photo, don't show again"** hides an observation permanently, e.g. a blurry shot, a specimen label, or the wrong subject.
+  If you've already guessed and seen the answer, it asks whether to **erase that review** (it isn't recorded, and the
+  card comes back later with a different photo) or keep it and grade as usual.
 - **Attribution** is shown on every photo, with links to the observation and taxon after you reveal the answer.
 
 ## How it's built (for future extensions)
@@ -83,7 +93,7 @@ separate storage. Connect both to sync them, or just use one.
 | `js/maps.js` | Leaflet maps: observation location (question) and taxon distribution and range (answer). |
 | `js/modes.js` | Review-mode plugins (`self`, `typed`). |
 | `js/match.js` | Fuzzy name matching. |
-| `js/app.js` | UI (hash router: `#/`, `#/deck/:id`, `#/study/:id`). |
+| `js/app.js` | UI (hash router: `#/`, `#/deck/:id`, `#/study/:id[,:id…]`, `#/flagged[/:deckId]`). |
 
 **Sync-ready data model.** Reviews are an append-only log with unique IDs, and card schedules
 are *derived* from the log, never stored. Decks and cards merge last-write-wins by timestamp.

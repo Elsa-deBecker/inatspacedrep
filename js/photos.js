@@ -68,7 +68,8 @@ const Photos = (() => {
   function seenMap(taxonId) {
     const m = new Map();
     for (const r of Store.allReviews()) {
-      if (r.taxonId === taxonId && r.obsId) m.set(r.obsId, Math.max(m.get(r.obsId) || 0, r.ts));
+      if (r.taxonId !== taxonId) continue;
+      for (const o of r.obsIds || (r.obsId ? [r.obsId] : [])) m.set(o, Math.max(m.get(o) || 0, r.ts));
     }
     return m;
   }
@@ -130,8 +131,9 @@ const Photos = (() => {
   const cachedInfo = spec => info(load(spec));
 
   /**
-   * Pick a photo for a taxon. Returns { photo, repeat, info } — photo null if none exist.
+   * Pick a photo for a taxon. Returns { photo, photos, repeat, info } — photo null if none exist.
    * exclude: obsIds to avoid (e.g. one currently on screen).
+   * count: how many different photos to pick (photos has up to that many; photo is the first).
    */
   function next(spec, opts = {}) {
     return withLock(spec.key, () => nextUnlocked(spec, opts));
@@ -146,25 +148,33 @@ const Photos = (() => {
     });
   }
 
-  async function nextUnlocked(spec, { exclude = new Set() } = {}) {
+  async function nextUnlocked(spec, { exclude = new Set(), count = 1 } = {}) {
     const p = load(spec);
     const seen = seenMap(spec.taxonId);
     const usable = i => !Store.isBlocked(i.o) && !exclude.has(i.o);
     const fresh = () => Object.values(p.items).filter(i => usable(i) && !seen.has(i.o));
 
     let cands = fresh();
-    for (let tries = 0; cands.length < 2 && !p.complete && tries < 3; tries++) {
+    for (let tries = 0; cands.length < count + 1 && !p.complete && tries < 3; tries++) {
       await grow(spec, p, seen);
       cands = fresh();
     }
     if (p.total === null) await grow(spec, p, seen);
 
-    if (cands.length) {
-      return { photo: expand(cands[Math.floor(Math.random() * cands.length)]), repeat: false, info: info(p) };
+    // Unseen photos in random order, then (if that's not enough) the least recently seen ones.
+    const picked = cands.slice().sort(() => Math.random() - 0.5).slice(0, count);
+    let repeat = false;
+    if (picked.length < count) {
+      const have = new Set(picked.map(i => i.o));
+      const old = Object.values(p.items).filter(i => usable(i) && !have.has(i.o))
+        .sort((a, b) => (seen.get(a.o) || 0) - (seen.get(b.o) || 0));
+      const extra = old.slice(0, count - picked.length);
+      // A repeat only matters to report when it's the main (first) photo.
+      if (!picked.length && extra.length) repeat = true;
+      picked.push(...extra);
     }
-    // Everything seen: reuse the least-recently-seen photo.
-    const all = Object.values(p.items).filter(usable).sort((a, b) => (seen.get(a.o) || 0) - (seen.get(b.o) || 0));
-    return { photo: all.length ? expand(all[0]) : null, repeat: all.length > 0, info: info(p) };
+    const photos = picked.map(expand);
+    return { photo: photos[0] || null, photos, repeat, info: info(p) };
   }
 
   /** A specific observation's photo (e.g. to re-show one you missed). Null if unavailable/blocked. */

@@ -3,18 +3,33 @@
 
 const Scheduler = (() => {
   const LEARN_AHEAD_MS = 20 * 60 * 1000;
+  const RETRY_MS = 60 * 1000; // after a re-shown (missed) photo, a fresh photo follows this soon
 
-  /** taxonId → FSRS state (plus firstTs, lastReview), replayed from the deck's review log. */
+  /**
+   * Apply one review to a card's state.
+   * After a miss, the card comes back with the same photo (a "retry"). Retries are practice:
+   * they don't change the memory model, and the card stays in learning, due again in a minute.
+   * The card only leaves learning once you identify it correctly the first time you see a new
+   * photo (pendingFresh tracks that a fresh-photo success is still owed).
+   */
+  function applyReview(prev, r) {
+    let next;
+    if (prev && r.retry) {
+      next = Object.assign({}, prev, { due: r.ts + RETRY_MS, phase: 'learning', reps: prev.reps + 1, pendingFresh: true });
+    } else {
+      next = FSRS.review(prev, r.grade, r.ts);
+      next.pendingFresh = r.grade === 1;
+    }
+    next.firstTs = prev ? prev.firstTs : r.ts;
+    next.lastReview = r;
+    return next;
+  }
+
+  /** taxonId → FSRS state (plus firstTs, lastReview, pendingFresh), replayed from the deck's review log. */
   function states(deckId) {
     const map = new Map();
     const revs = Store.reviewsFor(deckId).slice().sort((a, b) => a.ts - b.ts);
-    for (const r of revs) {
-      const prev = map.get(r.taxonId) || null;
-      const next = FSRS.review(prev, r.grade, r.ts);
-      next.firstTs = prev ? prev.firstTs : r.ts;
-      next.lastReview = r;
-      map.set(r.taxonId, next);
-    }
+    for (const r of revs) map.set(r.taxonId, applyReview(map.get(r.taxonId) || null, r));
     return map;
   }
 
@@ -108,18 +123,45 @@ const Scheduler = (() => {
       states: st, total: cards.length };
   }
 
+  // ---------- choosing cards (one or several decks) ----------
+  // A study session can span several decks. Cards are identified by key "deckId:taxonId",
+  // since the same taxon can be a separate card in two decks.
+  const keyOf = c => `${c.deckId}:${c.taxonId}`;
+
+  /** Round-robin merge, so each deck's own order is kept and decks take turns. */
+  function interleave(lists) {
+    const out = [];
+    for (let i = 0; lists.some(l => i < l.length); i++) for (const l of lists) if (i < l.length) out.push(l[i]);
+    return out;
+  }
+
+  /** The session queues for a set of decks. Every card gets its deckId. */
+  function queues(deckIds, skip, now) {
+    const learning = [], reviews = [], soon = [], fresh = [];
+    for (const deckId of deckIds) {
+      const s = summary(deckId, now);
+      const tag = c => Object.assign({ deckId }, c);
+      const keep = c => !skip.has(keyOf(c));
+      learning.push(...s.learning.map(tag).filter(keep));
+      soon.push(...s.soon.map(tag).filter(keep));
+      reviews.push(s.reviews.map(tag).filter(keep));
+      fresh.push(s.fresh.map(tag).filter(keep).slice(0, s.newLeft));
+    }
+    learning.sort((a, b) => a.state.due - b.state.due);
+    soon.sort((a, b) => a.state.due - b.state.due);
+    return { learning, reviews: interleave(reviews), soon, fresh: interleave(fresh) };
+  }
+
+  const deckList = d => Array.isArray(d) ? d : [d];
+
   /**
-   * Next card to study, or null.
-   * avoid: taxonId just shown (not repeated back-to-back if there's an alternative).
-   * skip: Set of taxonIds to leave out for this session.
+   * Next card to study (with its deckId), or null.
+   * deckIds: one deck id or an array of them.
+   * avoid: key ("deckId:taxonId") just shown (not repeated back-to-back if there's an alternative).
+   * skip: Set of keys to leave out for this session.
    */
-  function nextCard(deckId, { avoid = null, skip = new Set() } = {}, now = Date.now()) {
-    const s = summary(deckId, now);
-    const keep = c => !skip.has(c.taxonId);
-    const learning = s.learning.filter(keep);
-    const reviews = s.reviews.filter(keep);
-    const soon = s.soon.filter(keep);
-    const freshAvail = s.fresh.filter(keep).slice(0, s.newLeft);
+  function nextCard(deckIds, { avoid = null, skip = new Set() } = {}, now = Date.now()) {
+    const { learning, reviews, soon, fresh: freshAvail } = queues(deckList(deckIds), skip, now);
 
     // Failed cards that are due again come first.
     const lists = [learning];
@@ -133,7 +175,7 @@ const Scheduler = (() => {
     lists.push(soon);
     const nonEmpty = lists.filter(l => l.length);
     for (const l of nonEmpty) {
-      const c = l.find(x => x.taxonId !== avoid);
+      const c = l.find(x => keyOf(x) !== avoid);
       if (c) return c;
     }
     return nonEmpty.length ? nonEmpty[0][0] : null;
@@ -144,13 +186,12 @@ const Scheduler = (() => {
    * prepared in advance can be shown. False if some *other* failed card is waiting, so those
    * still take priority.
    */
-  function isAvailable(deckId, taxonId, { skip = new Set() } = {}, now = Date.now()) {
-    if (skip.has(taxonId)) return false;
-    const s = summary(deckId, now);
-    const learning = s.learning.filter(c => !skip.has(c.taxonId));
-    if (learning.length && !learning.some(c => c.taxonId === taxonId)) return false;
-    if (s.due.some(c => c.taxonId === taxonId)) return true;
-    return s.fresh.filter(c => !skip.has(c.taxonId)).slice(0, s.newLeft).some(c => c.taxonId === taxonId);
+  function isAvailable(deckIds, key, { skip = new Set() } = {}, now = Date.now()) {
+    if (skip.has(key)) return false;
+    const q = queues(deckList(deckIds), skip, now);
+    const is = c => keyOf(c) === key;
+    if (q.learning.length && !q.learning.some(is)) return false;
+    return q.learning.some(is) || q.reviews.some(is) || q.fresh.some(is);
   }
 
   /** The most recent review of a card in this deck, or null. */
@@ -162,11 +203,11 @@ const Scheduler = (() => {
     return last;
   }
 
-  /** For each grade, a label of when the card would be due next. */
-  function preview(deckId, taxonId, now = Date.now()) {
+  /** For each grade, a label of when the card would be due next. retry: the photo is a re-show of a missed one. */
+  function preview(deckId, taxonId, { retry = false } = {}, now = Date.now()) {
     const st = states(deckId).get(taxonId) || null;
-    return [1, 2, 3, 4].map(g => FSRS.formatDelay(FSRS.review(st, g, now).due, now));
+    return [1, 2, 3, 4].map(grade => FSRS.formatDelay(applyReview(st, { grade, ts: now, retry }).due, now));
   }
 
-  return { states, summary, nextCard, isAvailable, lastReview, preview };
+  return { states, summary, nextCard, isAvailable, lastReview, preview, keyOf };
 })();
