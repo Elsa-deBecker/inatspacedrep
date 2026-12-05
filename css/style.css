@@ -169,9 +169,10 @@ h3 { font-size: 1rem; margin: 18px 0 4px; }
 .fe-anno select { max-width: 100%; }
 .fe input[type=date] { width: auto; }
 @media (max-width: 600px) { .fe-row { grid-template-columns: 1fr; gap: 2px; } .fe-lbl { padding-top: 0; } }
-.addfilters { margin: 0 0 12px; }
-.addfilters summary { cursor: pointer; color: var(--muted); font-size: .9rem; }
-.addfilters summary span { color: var(--text); }
+.batchbox { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 0 0 12px; background: var(--bg); }
+.batchhead { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; font-size: .9rem; }
+.okbox { border: 1px solid var(--ok); border-radius: 8px; padding: 8px 12px; margin: 10px 0; font-size: .9rem; color: var(--text); }
+.okbox .row { margin-top: 6px; }
 .fe-tr > td { background: var(--bg); }
 .fe-ctl > button { justify-self: start; }
 .fe .chosen:empty { display: none; }

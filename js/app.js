@@ -480,8 +480,17 @@ function viewDeck(deckId) {
 
     <section class="panel">
       <h2>Add taxa</h2>
-      <details class="addfilters"><summary>Extra photo filters for cards added below: <span id="addFSum"></span></summary>
-        <div id="addFE"></div></details>
+      <p class="muted small">Cards are saved to the deck as soon as you add them, and each card keeps the photo filters
+        it was added with. To give different taxa different filters, add them in batches: set the filters, add a batch,
+        then change the filters and add the next.</p>
+      <div class="batchbox">
+        <div class="batchhead">
+          <span><span class="muted">Photo filters for the cards you add:</span> <b id="addFSum"></b></span>
+          <span class="row tight"><button class="small" id="addFEdit">Edit</button>
+            <button class="small" id="addFClear" hidden>Clear</button></span>
+        </div>
+        <div id="addFE" hidden></div>
+      </div>
       <div class="tabs" role="tablist">
         <button class="tab active" data-tab="search">Search</button>
         <button class="tab" data-tab="paste">Paste a list</button>
@@ -490,7 +499,8 @@ function viewDeck(deckId) {
 
       <div class="tabpane" data-pane="search">
         <div class="ac"><input id="taxonSearch" placeholder="Any taxon: species, subspecies, genus, family…" autocomplete="off"></div>
-        <p class="muted small">Click a result to add it. Higher-rank cards (e.g. a genus) show photos of any member of that taxon.</p>
+        <p class="muted small">Click a result to add it. Higher-rank cards (e.g. a genus) show photos of any member of that taxon.
+          <b id="searchWith"></b></p>
       </div>
 
       <div class="tabpane" data-pane="paste" hidden>
@@ -501,7 +511,7 @@ function viewDeck(deckId) {
 
       <div class="tabpane" data-pane="generate" hidden>
         <p class="muted small">The most-observed species (research grade) within a taxon. Counts use the photo filters
-          (the deck's plus the extra ones above), so a place or months filter gives you the commonest species there and then.</p>
+          (the deck's plus the ones for the cards you add), so a place or months filter gives you the commonest species there and then.</p>
         <label>Within taxon<div class="ac"><input id="genTaxon" placeholder="e.g. Quercus, Aves, Asteraceae" autocomplete="off"></div>
           <span id="genTaxonSel" class="chosen"></span></label>
         <p class="muted small" id="genFSum"></p>
@@ -511,7 +521,7 @@ function viewDeck(deckId) {
         </div>
         <div id="genOut"></div>
       </div>
-      <div id="addMsg" class="muted"></div>
+      <div id="addMsg"></div>
       <div id="addConflict"></div>
     </section>
 
@@ -561,7 +571,9 @@ function viewDeck(deckId) {
     const deckF = Store.getDeck(deckId).filters;
     const sm = Filters.summary(deckF);
     $('#deckFSum').textContent = sm ? `(${sm})` : '(none)';
-    $('#addFSum').textContent = Filters.summary(addF) || 'none';
+    $('#addFSum').textContent = (Filters.summary(addF) || 'none') + (sm ? ', plus the deck’s' : '');
+    $('#addFClear').hidden = !Filters.clean(addF);
+    refreshAddButtons();
     const eff = Filters.summary(Filters.combine(deckF, addF));
     $('#genFSum').textContent = eff ? `Filters in use: ${eff}` : '';
   };
@@ -569,11 +581,32 @@ function viewDeck(deckId) {
     onChange: f => { Store.updateDeck(deckId, { filters: f }); filterSums(); renderCards(); },
   });
   // Rebuilt each time it's opened, so its "ignore the deck's …" options match the current deck filters.
-  const openAddEditor = () => filterEditor($('#addFE'), addF, {
-    deckFilters: Store.getDeck(deckId).filters, onChange: f => { addF = f; filterSums(); },
-  });
-  openAddEditor();
-  $('.addfilters').addEventListener('toggle', e => { if (e.target.open) openAddEditor(); });
+  const showAddEditor = open => {
+    $('#addFE').hidden = !open;
+    $('#addFEdit').textContent = open ? 'Done' : 'Edit';
+    if (open) filterEditor($('#addFE'), addF, {
+      deckFilters: Store.getDeck(deckId).filters, onChange: f => { addF = f; filterSums(); },
+    });
+  };
+  $('#addFEdit').onclick = () => showAddEditor($('#addFE').hidden);
+  $('#addFClear').onclick = () => { addF = null; if (!$('#addFE').hidden) showAddEditor(true); filterSums(); };
+
+  /** "Add N checked · <filters>" on the paste and generate tabs, so every batch shows the filters it gets. */
+  function refreshAddButtons() {
+    const sm = Filters.summary(addF);
+    const label = n => `Add ${n} checked${sm ? ` · ${sm}` : ''}`;
+    const r = $('#addResolved');
+    if (r) {
+      const n = $$('#resolveOut input[type=checkbox][data-i]:checked:not(:disabled)').length;
+      r.textContent = label(n); r.disabled = !n;
+    }
+    const g = $('#genAdd');
+    if (g) {
+      const n = $$('#genOut .genitem input:checked:not(:disabled)').length;
+      g.textContent = label(n); g.disabled = !n;
+    }
+    $('#searchWith').textContent = sm ? `Cards added here get these photo filters: ${sm}.` : '';
+  }
   filterSums();
 
   // --- tabs ---
@@ -582,12 +615,26 @@ function viewDeck(deckId) {
     $$('.tabpane').forEach(p => p.hidden = p.dataset.pane !== b.dataset.tab);
   });
 
-  const addMsg = t => { $('#addMsg').textContent = t; };
+  const addMsg = t => { $('#addMsg').innerHTML = t ? `<p class="muted">${esc(t)}</p>` : ''; };
+  /** Confirmation after a batch, offering to start the next one with different filters. */
+  function addedMsg(n) {
+    const sm = Filters.summary(addF);
+    $('#addMsg').innerHTML = `<div class="okbox">✓ Saved ${n} card${n > 1 ? 's' : ''} to this deck
+      ${sm ? `with photo filters <b>${esc(sm)}</b>` : 'with no photo filters of their own'}.
+      <div class="row"><button class="primary small" data-act="newbatch">Add another batch with different filters</button>
+        <button class="small" data-act="samebatch">Keep these filters</button></div></div>`;
+    $('#addMsg [data-act=newbatch]').onclick = () => {
+      addF = null; filterSums(); addMsg('');
+      showAddEditor(true);
+      $('.batchbox').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    };
+    $('#addMsg [data-act=samebatch]').onclick = () => addMsg('');
+  }
   const add = async ids => {
     addMsg(ids.length > 1 ? `Adding ${ids.length}…` : 'Adding…');
     $('#addConflict').innerHTML = '';
     const { added, conflicts } = await addTaxaToDeck(deckId, ids, addF);
-    addMsg(added ? `Added ${added} card${added > 1 ? 's' : ''}.` : conflicts.length ? '' : 'Already in deck.');
+    if (added) addedMsg(added); else addMsg(conflicts.length ? '' : 'Already in deck.');
     renderCards();
     if (conflicts.length) showConflicts(conflicts, addF);
     if (added) loadLookalikes();
@@ -595,7 +642,7 @@ function viewDeck(deckId) {
   };
   function showConflicts(ids, filters) {
     const names = ids.map(Filters.taxonLabel).map(esc).join(', ');
-    const want = Filters.summary(filters) || 'no extra filters';
+    const want = Filters.summary(filters) || 'no filters of its own';
     $('#addConflict').innerHTML = `<div class="warn">${ids.length === 1 ? 'This taxon is' : `${ids.length} taxa are`} already in the deck
       with different photo filters: ${names}.<br>Change ${ids.length === 1 ? 'its' : 'their'} filters to <b>${esc(want)}</b>, or keep the current ones?
       <div class="row"><button class="primary" data-act="cupdate">Change filters</button><button data-act="ckeep">Keep current</button></div></div>`;
@@ -663,10 +710,12 @@ function viewDeck(deckId) {
       ${rows.map((r, i) => `<tr data-i="${i}"><td></td><td>${esc(r.line)}</td><td class="muted">Waiting…</td></tr>`).join('')}
       </tbody></table>
       <div class="row"><button id="addResolved" class="primary">Add checked</button></div>`;
+    out.onchange = refreshAddButtons;
     const renderRow = i => {
       const r = rows[i];
       const tr = $(`tr[data-i="${i}"]`, out);
       tr.className = r.exact ? '' : 'fuzzy';
+      setTimeout(refreshAddButtons);
       tr.innerHTML = `
         <td><input type="checkbox" data-i="${i}" ${r.exact ? 'checked' : ''} ${r.results.length ? '' : 'disabled'}></td>
         <td>${esc(r.line)}</td>
@@ -682,7 +731,7 @@ function viewDeck(deckId) {
       const stillLooking = rows.some(r => !r.results);
       try {
         await add(ids);
-        if (stillLooking) boxes.forEach(c => { c.checked = false; c.disabled = true; }); // keep going with the rest
+        if (stillLooking) { boxes.forEach(c => { c.checked = false; c.disabled = true; }); refreshAddButtons(); } // keep going with the rest
         else { resolveRun++; out.innerHTML = ''; $('#pasteList').value = ''; }
       } catch (e) { addMsg(e.message); }
     };
@@ -744,6 +793,8 @@ function viewDeck(deckId) {
           <span>${nameHtml(r.taxon)}<small class="muted"> · ${r.count.toLocaleString()} obs${inDeck.has(r.taxon.id) ? ' · in deck' : ''}</small></span>
         </label>`).join('')}</div>
       <div class="row"><button id="genAdd" class="primary">Add checked</button></div>`;
+    out.onchange = refreshAddButtons;
+    refreshAddButtons();
     $('#genAll').onchange = e => $$('.genitem input:not(:disabled)', out).forEach(c => { c.checked = e.target.checked; });
     $('#genAdd').onclick = async () => {
       const ids = $$('.genitem input:checked:not(:disabled)', out).map(c => +c.value);

@@ -35,8 +35,10 @@ separate storage. Connect both to sync them, or just use one.
   the new year) and a date range.
   - Set defaults for the whole deck, then add filters per card on top (a card's place, months and dates replace
     the deck's; annotations from both apply). Cards can also ignore the deck's place or other filters.
-  - The *Extra photo filters* box above the add tabs applies to cards added by any method. Re-adding a card that
-    exists with different filters asks whether to change them.
+  - **Add taxa in batches with different filters.** *Photo filters for the cards you add* (above the add tabs) applies
+    to cards added by any method, and every Add button names the filters it will use. Cards save as soon as they're
+    added; after each batch, *Add another batch with different filters* clears the filters for the next one.
+    Re-adding a card that exists with different filters asks whether to change them.
   - "Is not" keeps unannotated observations, while "is" only keeps annotated ones, so prefer "is not" where it fits.
 - **Three ways to add taxa:**
   - Search with autocomplete.
