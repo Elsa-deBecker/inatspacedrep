@@ -47,6 +47,20 @@ const Similar = (() => {
     return cards.filter(c => { const e = entry(c.taxonId, place); return !e || Date.now() - e.fetchedAt > TTL; });
   }
 
+  // Lookups in progress, by cache key. Several callers can want the same card at once (the deck
+  // page starts fetching when "Similar together" is chosen, and the study screen waits for the
+  // same data if you click Study before it's done): they share one request instead of each sending one.
+  const inflight = new Map();
+  function fetchOne(taxonId, place) {
+    const k = key(taxonId, place);
+    if (!inflight.has(k)) {
+      inflight.set(k, INat.similarSpecies(taxonId, place)
+        .then(list => { Store.setCache(k, { fetchedAt: Date.now(), list }); mem.delete(k); })
+        .finally(() => inflight.delete(k)));
+    }
+    return inflight.get(k);
+  }
+
   /**
    * Fetch missing lookalike data (one request per card, low priority). onProgress(done, total).
    * A card whose lookup fails is skipped (and retried next time); returns { fetched, failed }.
@@ -57,11 +71,8 @@ const Similar = (() => {
     let failed = 0;
     for (let i = 0; i < todo.length; i++) {
       onProgress(i, todo.length);
-      try {
-        const list = await INat.similarSpecies(todo[i].taxonId, place);
-        Store.setCache(key(todo[i].taxonId, place), { fetchedAt: Date.now(), list });
-        mem.delete(key(todo[i].taxonId, place));
-      } catch (e) { failed++; }
+      if (!missing(deckId, [todo[i]]).length) continue; // another lookup got it meanwhile
+      try { await fetchOne(todo[i].taxonId, place); } catch (e) { failed++; }
     }
     onProgress(todo.length, todo.length);
     return { fetched: todo.length - failed, failed };
