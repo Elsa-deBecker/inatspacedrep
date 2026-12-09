@@ -114,7 +114,7 @@ const Photos = (() => {
   function trim(p, seen) {
     const ids = Object.keys(p.items);
     if (ids.length <= MAX_ITEMS) return;
-    ids.sort((a, b) => (seen.has(+b) ? 1 : 0) - (seen.has(+a) ? 1 : 0) || Math.random() - 0.5);
+    shuffle(ids).sort((a, b) => (seen.has(+b) ? 1 : 0) - (seen.has(+a) ? 1 : 0)); // seen first, random within each
     for (const id of ids.slice(0, ids.length - MAX_ITEMS)) delete p.items[id];
   }
 
@@ -148,31 +148,70 @@ const Photos = (() => {
     });
   }
 
+  const offline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
+  const OFFLINE_MSG = "You're offline, and no photos of this taxon are saved on this device yet.";
+
+  /**
+   * Which of these image URLs the service worker has saved (so they can be shown offline).
+   * Null when there's no such cache (e.g. the app was opened from disk).
+   */
+  async function savedUrls(urls) {
+    if (typeof caches === 'undefined') return null;
+    try {
+      const out = new Set();
+      await Promise.all(urls.map(async u => { if (await caches.match(u)) out.add(u); }));
+      return out;
+    } catch { return null; }
+  }
+
   async function nextUnlocked(spec, { exclude = new Set(), count = 1 } = {}) {
     const p = load(spec);
     const seen = seenMap(spec.taxonId);
     const usable = i => !Store.isBlocked(i.o) && !exclude.has(i.o);
     const fresh = () => Object.values(p.items).filter(i => usable(i) && !seen.has(i.o));
 
+    // Growing the pool needs iNat. If that fails but the pool has photos, make do with those.
+    // Offline (netDown), only photos whose images were saved can be shown.
+    let netDown = offline(), stop = netDown;
+    const tryGrow = async () => {
+      try { await grow(spec, p, seen); }
+      catch (e) {
+        if (!Object.keys(p.items).length) throw offline() ? new Error(OFFLINE_MSG) : e;
+        stop = true;
+        netDown = offline() || /^Network error/.test(e.message);
+      }
+    };
+    if (netDown && !Object.keys(p.items).length) throw new Error(OFFLINE_MSG);
     let cands = fresh();
-    for (let tries = 0; cands.length < count + 1 && !p.complete && tries < 3; tries++) {
-      await grow(spec, p, seen);
+    for (let tries = 0; !stop && cands.length < count + 1 && !p.complete && tries < 3; tries++) {
+      await tryGrow();
       cands = fresh();
     }
-    if (p.total === null) await grow(spec, p, seen);
+    if (!stop && p.total === null) await tryGrow();
+
+    // Without a connection, only photos whose images were saved earlier can be shown.
+    let all = Object.values(p.items);
+    if (netDown) {
+      const saved = await savedUrls(all.map(i => i.u));
+      if (saved) {
+        all = all.filter(i => saved.has(i.u));
+        cands = cands.filter(i => saved.has(i.u));
+      }
+    }
 
     // Unseen photos in random order, then (if that's not enough) the least recently seen ones.
-    const picked = cands.slice().sort(() => Math.random() - 0.5).slice(0, count);
+    const picked = shuffle(cands.slice()).slice(0, count);
     let repeat = false;
     if (picked.length < count) {
       const have = new Set(picked.map(i => i.o));
-      const old = Object.values(p.items).filter(i => usable(i) && !have.has(i.o))
+      const old = all.filter(i => usable(i) && !have.has(i.o))
         .sort((a, b) => (seen.get(a.o) || 0) - (seen.get(b.o) || 0));
       const extra = old.slice(0, count - picked.length);
       // A repeat only matters to report when it's the main (first) photo.
       if (!picked.length && extra.length) repeat = true;
       picked.push(...extra);
     }
+    if (!picked.length && netDown && Object.keys(p.items).length) throw new Error(OFFLINE_MSG);
     const photos = picked.map(expand);
     // Note when the pool was last used, so the least recently used pools are the first to go when storage fills up.
     p.usedAt = Date.now();
@@ -180,11 +219,21 @@ const Photos = (() => {
     return { photo: photos[0] || null, photos, repeat, info: info(p) };
   }
 
+  /** Fisher–Yates shuffle, in place. */
+  function shuffle(a) {
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
+  }
+
   /** A specific observation's photo (e.g. to re-show one you missed). Null if unavailable/blocked. */
   async function byObs(spec, obsId) {
     if (Store.isBlocked(obsId)) return null;
     const p = Store.getCache(spec.key);
     if (p && p.items[obsId]) return expand(p.items[obsId]);
+    if (offline()) return null;
     const obs = await INat.observation(obsId);
     const it = obs && extract(obs, spec, true);
     return it ? expand(it) : null;

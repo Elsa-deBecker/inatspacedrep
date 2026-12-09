@@ -53,7 +53,7 @@ const NameCache = {
 
 const labelOf = t => t.commonName || t.name;
 const groupOf = t => ({
-  names: t.names || [t.name, t.commonName], sciNames: t.sciNames || [t.name], label: labelOf(t),
+  id: t.id, names: t.names || [t.name, t.commonName], sciNames: t.sciNames || [t.name], label: labelOf(t),
 });
 
 /** Taxa more specific than the card that a photo's observation belongs to (e.g. its species, then subspecies). */
@@ -73,12 +73,31 @@ function answerGroups(taxon, photos, excluded) {
     const t = NameCache.get(id) || own;
     if (t) specific.push(groupOf(t));
   }
-  return {
+  const groups = {
     card: groupOf(taxon),
     specific,
     excluded: excluded.map(id => Store.getTaxon(id)).filter(Boolean).map(groupOf),
     broader: (taxon.ancestors || []).map(groupOf),
   };
+  // Every other taxon we have names for (cards in any deck), so a typo-tolerant match can't
+  // accept the name of a different taxon. lookupOthers adds ones from iNat when it matters.
+  const known = new Set([taxon.id, ...specific.map(g => g.id), ...groups.excluded.map(g => g.id),
+    ...groups.broader.map(g => g.id)]);
+  groups.others = Store.allTaxa().filter(t => !known.has(t.id)).map(groupOf);
+  groups.known = known;
+  return groups;
+}
+
+/**
+ * Taxa on iNat with a name like the typed answer, as extra `others` for Match.check. Used when an
+ * answer was only accepted thanks to typo tolerance, to make sure it isn't some other taxon's name.
+ */
+async function lookupOthers(text, groups) {
+  const res = await INat.autocompleteTaxa(text);
+  return res.filter(r => !groups.known.has(r.id)).map(r => ({
+    id: r.id, label: r.preferred_common_name || r.name,
+    names: [r.name, r.preferred_common_name, r.matched_term].filter(Boolean), sciNames: [r.name],
+  }));
 }
 
 /**
@@ -350,6 +369,7 @@ function viewHome() {
       </form>
     </section>
     <section class="panel" id="syncPanel">${syncPanelHtml()}</section>
+    <section class="panel" id="schedPanel">${schedPanelHtml()}</section>
     <section class="panel">
       <h2>Data &amp; settings</h2>
       <p class="muted">Decks and review history are stored in this browser. Export to back up or to move to another
@@ -359,6 +379,7 @@ function viewHome() {
         <label class="button">Import / merge…<input type="file" id="import" accept=".json,application/json" hidden></label>
         <span id="dataMsg" class="muted"></span>
       </div>
+      ${storageUsageHtml()}
       <div class="row">
         <label>Common-name language
           <input id="locale" size="5" value="${esc(Store.getSettings().locale)}" title="iNaturalist locale code, e.g. en, es, fr, de"></label>
@@ -414,14 +435,7 @@ function viewHome() {
     const d = Store.createDeck(e.target.name.value.trim());
     location.hash = `#/deck/${d.id}`;
   };
-  $('#export').onclick = () => {
-    const blob = new Blob([Store.exportJSON()], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `inat-srs-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  };
+  $('#export').onclick = exportBackup;
   $('#import').onchange = async e => {
     const f = e.target.files[0];
     if (!f) return;
@@ -433,6 +447,112 @@ function viewHome() {
   };
   $('#locale').onchange = e => Store.updateSettings({ locale: e.target.value.trim() || 'en' });
   bindSyncPanel();
+  bindSchedPanel();
+}
+
+function exportBackup() {
+  const blob = new Blob([Store.exportJSON()], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `inat-srs-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+// ---------- storage ----------
+const mb = chars => (chars / 1e6).toFixed(chars < 1e5 ? 2 : 1) + ' MB';
+
+/** How full this browser's storage is. Warns well before it fills up. */
+function storageUsageHtml() {
+  const u = Store.usage();
+  const kept = u.data + u.taxa;
+  const high = kept > u.quota * 0.6;
+  return `<p class="small ${high ? 'warn' : 'muted'}">Storage used: ${mb(u.total)} of about ${mb(u.quota)}
+    (decks and reviews ${mb(u.data)}, taxon names ${mb(u.taxa)}, photo and map cache ${mb(u.cache)}).
+    ${high ? 'Your decks and reviews are taking up most of the space this browser allows. Export a backup regularly' +
+      (Sync.isConnected() ? '.' : ', or turn on sync so a copy lives in your gist.') : 'The cache is cleared automatically when space runs low.'}</p>`;
+}
+
+/** A banner across the top while saving fails because storage is full. */
+function showStorageProblem(problem) {
+  let el = document.getElementById('storageBanner');
+  if (!problem) { if (el) el.remove(); return; }
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'storageBanner';
+    el.className = 'warn banner';
+    el.setAttribute('role', 'alert');
+    document.body.prepend(el);
+  }
+  el.innerHTML = `<b>This browser's storage is full</b>, so your latest reviews and changes aren't being saved on this device
+    and would be lost if you close the page. ${Sync.isConnected() ? 'Sync is on, so they are still being copied to your gist. ' : ''}
+    <button data-act="export">Export a backup</button>`;
+  el.querySelector('[data-act=export]').onclick = exportBackup;
+}
+Store.onProblem(showStorageProblem);
+
+// ---------- scheduling (retention, fitted FSRS weights) ----------
+const RETENTIONS = [0.75, 0.8, 0.85, 0.9, 0.93, 0.95, 0.97];
+
+function schedPanelHtml() {
+  const set = Store.getSettings();
+  const p = FSRS.params(set);
+  const fitted = set.fsrs && FSRS.validW(set.fsrs.w) !== FSRS.DEFAULT_W ? set.fsrs : null;
+  const n = Optimizer.appDataset().n;
+  const model = fitted
+    ? `Memory model: fitted to your reviews on ${new Date(fitted.fittedAt).toLocaleDateString()} (${plural(fitted.n, 'review')};
+       prediction error ${fitted.before.toFixed(3)} → ${fitted.after.toFixed(3)}, lower is better).`
+    : `Memory model: the standard FSRS parameters. ${n >= Optimizer.MIN_REVIEWS
+      ? 'You have enough reviews to fit it to how you actually remember.'
+      : `Once you have ${Optimizer.MIN_REVIEWS} reviews made on a later day than the card's last one (you have ${n}), you can fit it to how you actually remember.`}`;
+  return `<h2>Scheduling</h2>
+    <div class="row">
+      <label>Target retention <select id="retention">${RETENTIONS.map(r =>
+        `<option value="${r}" ${r === p.retention ? 'selected' : ''}>${Math.round(r * 100)}%</option>`).join('')}</select></label>
+      <span class="muted small">How likely you should be to still know a card when it comes up. Higher means
+        shorter intervals and more reviews. 90% is the usual choice.</span>
+    </div>
+    <p class="small">${model}</p>
+    <div class="row">
+      <button id="fitFsrs" ${n < Optimizer.MIN_REVIEWS ? 'disabled' : ''} title="Adjust the memory model's parameters to your own review history">Fit to my reviews</button>
+      ${fitted ? '<button id="resetFsrs" class="small">Use standard parameters</button>' : ''}
+      <span id="fitMsg" class="muted small"></span>
+    </div>
+    <p class="muted small">Both settings apply to every card at once, including ones already scheduled.</p>`;
+}
+
+function bindSchedPanel() {
+  const panel = $('#schedPanel');
+  if (!panel) return;
+  const redraw = () => { if ($('#schedPanel')) viewHome(); };
+  $('#retention', panel).onchange = e => { Store.updateSettings({ retention: +e.target.value }); redraw(); };
+  const reset = $('#resetFsrs', panel);
+  if (reset) reset.onclick = () => {
+    const before = Store.getSettings().fsrs;
+    Store.updateSettings({ fsrs: null });
+    redraw();
+    toast('Switched back to the standard FSRS parameters.', () => Store.updateSettings({ fsrs: before }));
+  };
+  $('#fitFsrs', panel).onclick = async e => {
+    const btn = e.target, msg = $('#fitMsg', panel);
+    btn.disabled = true;
+    try {
+      const current = FSRS.params(Store.getSettings()).w;
+      const r = await Optimizer.fit({ current, onProgress: f => { msg.textContent = `Fitting… ${Math.round(f * 100)}%`; } });
+      if (!(r.after < r.before - 0.0005)) {
+        msg.textContent = 'The current parameters already fit your reviews as well as anything found, so nothing changed.';
+        btn.disabled = false;
+        return;
+      }
+      const before = Store.getSettings().fsrs || null;
+      Store.updateSettings({ fsrs: { w: r.w, fittedAt: Date.now(), n: r.n, before: r.before, after: r.after } });
+      redraw();
+      toast(`Fitted to ${plural(r.n, 'review')}: prediction error ${r.before.toFixed(3)} → ${r.after.toFixed(3)}. Cards are rescheduled to match.`,
+        () => Store.updateSettings({ fsrs: before }));
+    } catch (err) {
+      if ($('#schedPanel')) { msg.textContent = err.message; btn.disabled = false; }
+    }
+  };
 }
 
 // ---------- sync panel (home) ----------
@@ -1247,7 +1367,8 @@ function viewStudy(requested) {
     let due = 0, fresh = 0, soon = 0;
     for (const id of deckIds) { const s = Scheduler.summary(id); due += s.due.length; fresh += s.newLeft; soon += s.soon.length; }
     $('#counts').innerHTML = `<span class="due">${due} due</span> · <span class="new">${fresh} new</span>` +
-      (soon ? ` · ${soon} learning` : '') + ` · ${reviewed} done`;
+      (soon ? ` · ${soon} learning` : '') + ` · ${reviewed} done` +
+      (navigator.onLine ? '' : ' · <span title="Showing photos saved on this device">offline</span>');
   }
 
   const freshCard = c => Object.assign({ deckId: c.deckId },
@@ -1332,9 +1453,11 @@ function viewStudy(requested) {
     try { prepared = await prepare(card); }
     catch (e) {
       if (my !== token) return;
-      stage.innerHTML = `<div class="panel"><p>Couldn't load from iNaturalist: ${esc(e.message)}</p>
-        <button class="primary" id="retry">Retry</button></div>`;
+      stage.innerHTML = `<div class="panel"><p>${navigator.onLine ? `Couldn't load from iNaturalist: ${esc(e.message)}` : esc(e.message)}</p>
+        <div class="row"><button class="primary" id="retry">Retry</button>
+          <button id="skipErr">Skip this card for now</button></div></div>`;
       $('#retry').onclick = () => loadCard(card);
+      $('#skipErr').onclick = () => { skip.add(Scheduler.keyOf(card)); loadNext(Scheduler.keyOf(card)); };
       return;
     }
     if (my === token) show(prepared);
@@ -1349,7 +1472,7 @@ function viewStudy(requested) {
   }
 
   function setImage(img, photo) {
-    if (Photos.isLoaded(photo.url)) {
+    if (Photos.isLoaded(photo.url) || !navigator.onLine) { // offline, only the saved (large) image is there
       img.src = photo.url;
     } else {
       // Not downloaded yet: show the smaller version immediately, swap in the large one when ready.
@@ -1411,7 +1534,10 @@ function viewStudy(requested) {
 
     $$('img[data-i]', stage).forEach(img => {
       const i = +img.dataset.i;
-      img.onerror = () => { Store.blockObservation(photos[i].obsId); replacePhoto(i); };
+      img.onerror = () => {
+        if (!navigator.onLine) return; // offline: not the photo's fault, so don't hide it forever
+        Store.blockObservation(photos[i].obsId); replacePhoto(i);
+      };
       setImage(img, photos[i]);
     });
 
@@ -1425,7 +1551,7 @@ function viewStudy(requested) {
 
   function modeCtx() {
     return { taxon: cur.taxon, photo: cur.photo, photos: cur.photos, deckId: cur.deckId, escape: esc, reveal,
-      answerGroups: answerGroups(cur.taxon, cur.photos, cur.spec.excluded) };
+      answerGroups: answerGroups(cur.taxon, cur.photos, cur.spec.excluded), lookupOthers };
   }
 
   /** Swap one photo of the current card for a different one (e.g. after flagging a bad one). */
@@ -1689,3 +1815,9 @@ function viewStudy(requested) {
 }
 
 route();
+showStorageProblem(Store.problem());
+
+// Offline support and "install as an app" (needs https or localhost, so not when opened from disk).
+if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+  navigator.serviceWorker.register('sw.js').catch(e => console.warn('Offline support unavailable:', e));
+}

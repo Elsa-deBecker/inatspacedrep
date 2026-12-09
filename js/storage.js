@@ -14,13 +14,20 @@
 //   blocked:  { [obsId]: { ts } }  photos the user flagged as unusable (union-merged)
 //   taxa:     { [taxonId]: taxon metadata } — a cache of iNat data, refetchable
 //   settings: { locale, updatedAt }
+// The taxa cache is saved under its own key (TAXA_KEY), so the review log, which is rewritten
+// after every review, doesn't drag it along, and so it can be dropped if storage fills up.
 // Photo pools (big, purely a cache) are kept under separate keys and never exported.
 'use strict';
 
 const Store = (() => {
   const KEY = 'inatsr.data.v1';
+  const TAXA_KEY = 'inatsr.taxa.v1';
   const CACHE_PREFIX = 'inatsr.cache.';
+  const QUOTA_CHARS = 5e6; // browsers allow roughly 5 million characters of localStorage per site
   const listeners = new Set();
+  const problemListeners = new Set();
+  let taxaDirty = false;   // the taxa cache changed since it was last written
+  let problem = null;      // null, or 'full' when the main data couldn't be saved
 
   const uuid = () => (crypto.randomUUID ? crypto.randomUUID()
     : 'id-' + Date.now().toString(36) + Math.random().toString(36).slice(2));
@@ -31,18 +38,69 @@ const Store = (() => {
   }
 
   function load() {
+    const d = emptyData();
     try {
       const raw = localStorage.getItem(KEY);
-      if (raw) return Object.assign(emptyData(), JSON.parse(raw));
+      if (raw) Object.assign(d, JSON.parse(raw));
     } catch (e) { console.error('Failed to load data', e); }
-    return emptyData();
+    if (!d.taxa) d.taxa = {};
+    // Older versions kept the taxa inside the main data: write them out to their own key next save.
+    if (Object.keys(d.taxa).length) taxaDirty = true;
+    try {
+      const raw = localStorage.getItem(TAXA_KEY);
+      if (raw) Object.assign(d.taxa, JSON.parse(raw));
+    } catch (e) { console.error('Failed to load taxa', e); }
+    return d;
   }
 
   let data = load();
 
+  function setProblem(p) {
+    if (p === problem) return;
+    problem = p;
+    problemListeners.forEach(fn => fn(problem));
+  }
+
+  /**
+   * Write the main data (decks, reviews, settings), freeing space as needed: first old photo
+   * pools, then the rest of the cache, then the taxa cache. All of those can be fetched again
+   * from iNat; reviews can't. Returns false if it still doesn't fit.
+   */
+  function writeMain(raw) {
+    try { setRoomy(KEY, raw); return true; } catch { /* still full */ }
+    clearPhotoCaches('');
+    try { localStorage.setItem(KEY, raw); return true; } catch { /* still full */ }
+    localStorage.removeItem(TAXA_KEY);
+    taxaDirty = true;
+    try { localStorage.setItem(KEY, raw); return true; } catch { return false; }
+  }
+
   function save() {
-    setRoomy(KEY, JSON.stringify(data)); // makes room by dropping old photo pools if storage is full
+    // JSON.stringify leaves out undefined values, so this is the data without the taxa.
+    const ok = writeMain(JSON.stringify(Object.assign({}, data, { taxa: undefined })));
+    if (taxaDirty) {
+      try { setRoomy(TAXA_KEY, JSON.stringify(data.taxa)); taxaDirty = false; }
+      catch { /* no room: they're refetched if needed, and we try again on the next save */ }
+    }
+    // When the main data doesn't fit, the change still lives in memory (and is synced if sync
+    // is on), but it would be lost on reload: the UI warns about this.
+    if (!ok) console.error('Storage is full: could not save data');
+    setProblem(ok ? null : 'full');
     listeners.forEach(fn => fn());
+  }
+
+  /** Characters used in localStorage: { data, taxa, cache, total, quota }. */
+  function usage() {
+    const u = { data: 0, taxa: 0, cache: 0, total: 0, quota: QUOTA_CHARS };
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      const n = k.length + (localStorage.getItem(k) || '').length;
+      u.total += n;
+      if (k === KEY) u.data += n;
+      else if (k === TAXA_KEY) u.taxa += n;
+      else if (k.startsWith(CACHE_PREFIX)) u.cache += n;
+    }
+    return u;
   }
 
   // ---------- decks & cards ----------
@@ -208,7 +266,7 @@ const Store = (() => {
   // ---------- taxa cache ----------
   const getTaxon = id => data.taxa[id] || null;
   const allTaxa = () => Object.values(data.taxa);
-  function putTaxa(list) { for (const t of list) data.taxa[t.id] = t; save(); }
+  function putTaxa(list) { for (const t of list) data.taxa[t.id] = t; taxaDirty = true; save(); }
 
   // ---------- settings ----------
   const getSettings = () => data.settings;
@@ -292,7 +350,7 @@ const Store = (() => {
 
     Object.assign(data.blocked, other.blocked || {});
     for (const [id, t] of Object.entries(other.taxa || {})) {
-      if (!data.taxa[id] || (t.fetchedAt || 0) > (data.taxa[id].fetchedAt || 0)) data.taxa[id] = t;
+      if (!data.taxa[id] || (t.fetchedAt || 0) > (data.taxa[id].fetchedAt || 0)) { data.taxa[id] = t; taxaDirty = true; }
     }
     if ((other.settings?.updatedAt || 0) > (data.settings.updatedAt || 0)) data.settings = other.settings;
     save();
@@ -309,6 +367,8 @@ const Store = (() => {
     blockObservation, isBlocked,
     getTaxon, allTaxa, putTaxa, getSettings, updateSettings,
     getCache, setCache, clearPhotoCaches,
-    exportJSON, mergeJSON, onChange,
+    exportJSON, mergeJSON, onChange, usage,
+    problem: () => problem,
+    onProblem: fn => { problemListeners.add(fn); return () => problemListeners.delete(fn); },
   };
 })();

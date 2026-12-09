@@ -8,9 +8,15 @@ photo, licensed CC0, CC BY, or CC BY-NC. Because you never see the same photo tw
 ## Running it
 
 Open the hosted copy on GitHub Pages (works on phones too), or double-click `index.html` to run it
-from disk. Either way it runs entirely in your browser with no install, build step, or server. It
-needs an internet connection: Leaflet loads from cdnjs, and map tiles come from Esri and iNat.
+from disk. Either way it runs entirely in your browser with no install, build step, or server.
 Data is saved in the browser's local storage; use **Export** on the home screen for backups.
+
+**Install it and study offline (hosted copy only).** On GitHub Pages the app can be installed to a phone's home
+screen or as a desktop app (your browser's *Install* or *Add to Home Screen*), and it keeps working without a
+connection. Every photo and map tile you've seen is saved (up to about 600 photos), and offline, Study picks only
+from saved photos: unseen ones it downloaded ahead of time first, then repeats. Reviews made offline are saved as
+usual and synced when you're back online. Adding cards, new photos and maps need a connection. Opened from disk, the
+app works as before but can't be installed or used offline (browsers only allow that for https sites).
 
 ## Syncing between devices
 
@@ -49,6 +55,8 @@ separate storage. Connect both to sync them, or just use one.
 - **Two review modes**, set per deck:
   - Recall, then self-grade: Space to reveal, 1–4 to grade.
   - Type the name: scientific (`Genus species` or `G. species`) or common name, typo-tolerant, with a suggested grade you can override.
+  - A typo is only forgiven if it isn't another taxon's name: before accepting a near miss, the app checks the
+    names it knows and asks iNat, so "Common Teal" on a Common Tern card is wrong, not a typo.
   - On a broader card, naming the observation's more specific taxon counts as correct (typos allowed, and a
     subspecies observation accepts its species). Naming a taxon the card excludes is wrong, with an explanation.
   - On a narrower card, naming a broader group ("Anas" for a Mallard) is marked wrong as too general.
@@ -88,6 +96,16 @@ separate storage. Connect both to sync them, or just use one.
   If you've already guessed and seen the answer, it asks whether to **erase that review** (it isn't recorded, and the
   card comes back later with a different photo) or keep it and grade as usual.
 - **Attribution** is shown on every photo, with links to the observation and taxon after you reveal the answer.
+- **Scheduling settings** (home page):
+  - **Target retention** (default 90%): how likely you should be to still know a card when it comes up. Higher
+    means shorter intervals and more reviews.
+  - **Fit to my reviews**: once you have 400 reviews made on a later day than the card's previous review, the
+    memory model's 17 FSRS parameters can be fitted to your own history (it takes a few seconds, in the browser).
+    The fit is only kept if it predicts your reviews better than the current parameters, and **Use standard
+    parameters** switches back. Both settings sync, and they reschedule every card at once.
+- **Storage warnings:** the home page shows how much of the browser's storage (about 5 MB) is in use. If it ever
+  fills up, the cache and then the taxon names are cleared to make room for your reviews; if even that isn't
+  enough, a banner says your latest reviews aren't being saved and offers an export.
 
 ## How it's built (for future extensions)
 
@@ -95,7 +113,8 @@ separate storage. Connect both to sync them, or just use one.
 |---|---|
 | `js/storage.js` | **The only place data is persisted.** Also has export and the idempotent merge. |
 | `js/sync.js` | GitHub Gist sync: download → `Store.mergeJSON` → upload. Token kept outside the exported data. |
-| `js/fsrs.js` | FSRS scheduler (pure functions). |
+| `js/fsrs.js` | FSRS scheduler (pure functions); takes the user's weights and target retention. |
+| `js/optimize.js` | Fits the FSRS weights to the user's review log (finite-difference Adam on log loss). |
 | `js/scheduler.js` | Replays the review log into card states and picks the next card. |
 | `js/inat.js` | iNat API client, throttled to about 1 request/sec as iNat requests. |
 | `js/filters.js` | Photo filters: deck + card combination, same-deck exclusions, iNat query params, summaries, annotation vocabulary. |
@@ -105,6 +124,8 @@ separate storage. Connect both to sync them, or just use one.
 | `js/modes.js` | Review-mode plugins (`self`, `typed`). |
 | `js/match.js` | Fuzzy name matching. |
 | `js/app.js` | UI (hash router: `#/`, `#/deck/:id`, `#/study/:id[,:id…]`, `#/flagged[/:deckId]`). |
+| `sw.js`, `manifest.webmanifest` | Offline support and installing (https only): app files network-first, photos and tiles cache-first. |
+| `tests.html`, `tests/tests.js` | Tests. Open `tests.html` in a browser; it runs on a fake in-memory storage, never your real data. |
 
 **Sync-ready data model.** Reviews are an append-only log with unique IDs, and card schedules
 are *derived* from the log, never stored. Resetting a card's progress doesn't delete reviews: it stores a
@@ -121,6 +142,9 @@ A different backend (Dropbox, Supabase, etc.) would only need its own download/u
 ## Notes
 
 - Photo pools are cached in local storage for 30 days (up to 250 observations per taxon) and are not exported. They're refetched as needed.
-  When storage fills up, the least recently used pools are deleted to make room; the rest of the cache (lookalike data,
-  places, maps, names) is small, slower to rebuild, and kept.
+  When storage fills up, the least recently used pools are deleted to make room. The rest of the cache (lookalike data,
+  places, maps, names) is small and slower to rebuild, so it's only cleared, and then the taxa cache (saved under
+  its own key), if the decks and reviews still don't fit.
+- Leaflet is loaded from cdnjs with an `integrity` hash, so a tampered copy is refused. Updating Leaflet means updating
+  the hashes in `index.html` (and the URLs in `sw.js`).
 - For very common taxa (more than 10,000 observations), observations are sampled with iNat's random ordering. For rarer taxa, random pages are drawn until the whole set has been seen.

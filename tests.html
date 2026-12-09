@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Tests</title>
+  <style>
+    body { font: 14px/1.4 system-ui, sans-serif; margin: 20px; }
+    .pass { color: #3f7d3a; } .fail { color: #b3412f; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h1>iNat Spaced Repetition: tests</h1>
+  <p>Open this page in a browser (from disk is fine). It uses a fake, in-memory storage, so it never touches your decks.</p>
+  <div id="out">Running…</div>
+  <script>
+    // An in-memory stand-in for localStorage, with an adjustable quota to simulate a full disk.
+    // Every page (and test frame) gets its own, so tests can't touch the app's real data.
+    function fakeStorage(initial = {}) {
+      const m = new Map(Object.entries(initial));
+      let quota = Infinity;
+      return {
+        get length() { return m.size; },
+        key: i => [...m.keys()][i] ?? null,
+        getItem: k => (m.has(k) ? m.get(k) : null),
+        setItem(k, v) {
+          v = String(v);
+          let used = 0;
+          for (const [kk, vv] of m) if (kk !== k) used += kk.length + vv.length;
+          if (used + k.length + v.length > quota) {
+            const e = new Error('The quota has been exceeded.');
+            e.name = 'QuotaExceededError';
+            throw e;
+          }
+          m.set(k, v);
+        },
+        removeItem: k => { m.delete(k); },
+        clear: () => m.clear(),
+        setQuota: q => { quota = q; },
+        dump: () => Object.fromEntries(m),
+      };
+    }
+    window.__fake = fakeStorage();
+    try { Object.defineProperty(window, 'localStorage', { value: window.__fake, configurable: true }); } catch (e) { /* checked below */ }
+  </script>
+  <script>
+    // Refuse to run unless the fake storage is really in place.
+    const SCRIPTS = ['js/storage.js', 'js/fsrs.js', 'js/optimize.js', 'js/filters.js', 'js/similar.js',
+      'js/scheduler.js', 'js/match.js', 'tests/tests.js'];
+    if (window.localStorage !== window.__fake) {
+      document.getElementById('out').innerHTML = '<p class="fail">ABORTED: couldn\'t replace localStorage in this browser, ' +
+        'so the tests didn\'t run (they would have touched your real data).</p>';
+      document.title = 'ABORTED';
+    } else {
+      (function next(i) {
+        if (i >= SCRIPTS.length) return;
+        const s = document.createElement('script');
+        s.src = SCRIPTS[i];
+        s.onload = () => next(i + 1);
+        s.onerror = () => { document.getElementById('out').textContent = 'Failed to load ' + SCRIPTS[i]; document.title = 'FAIL'; };
+        document.body.appendChild(s);
+      })(0);
+    }
+  </script>
+</body>
+</html>

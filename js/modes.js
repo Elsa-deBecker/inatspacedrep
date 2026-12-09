@@ -3,8 +3,9 @@
 // The review screen then shows the answer and the Again/Hard/Good/Easy buttons.
 //
 // To add a mode later (e.g. multiple choice), call ReviewModes.register('choice', {...}).
-// ctx provides: { taxon, photo, deckId, answerGroups, reveal(result), escape(str) }.
-// answerGroups is the input for Match.check (card, more-specific, excluded and broader taxa).
+// ctx provides: { taxon, photo, deckId, answerGroups, lookupOthers(text, groups), reveal(result), escape(str) }.
+// answerGroups is the input for Match.check (card, more-specific, excluded, broader and other taxa).
+// lookupOthers finds more taxa named like the answer on iNat (to rule out a typo-tolerant false match).
 // A multiple-choice mode would build its distractors (e.g. via INat taxa/similar_species
 // or sibling taxa in the deck) inside mount(), then call ctx.reveal with a suggested grade.
 'use strict';
@@ -44,13 +45,28 @@ ReviewModes.register('typed', {
     const form = el.querySelector('form');
     const input = form.answer;
     input.focus();
-    form.onsubmit = e => {
+    const LOOKUP_MS = 4000; // don't keep the user waiting longer than this for the name check
+    form.onsubmit = async e => {
       e.preventDefault();
-      const r = Match.check(input.value, ctx.answerGroups);
+      if (input.disabled) return;
+      const text = input.value;
+      const groups = ctx.answerGroups;
+      let r = Match.check(text, groups);
       if (r.result === 'empty') { input.focus(); return; }
       input.disabled = true;
+      // Accepted only thanks to typo tolerance? Ask iNat whether it's the exact name of another taxon.
+      if (Match.acceptedByTypo(r) && ctx.lookupOthers) {
+        const btn = form.querySelector('button[type=submit]');
+        btn.disabled = true;
+        btn.textContent = 'Checking…';
+        const timeout = new Promise(res => setTimeout(() => res(null), LOOKUP_MS));
+        const more = await Promise.race([ctx.lookupOthers(text, groups).catch(() => null), timeout]);
+        if (!el.isConnected) return;
+        btn.textContent = 'Check';
+        if (more && more.length) r = Match.check(text, Object.assign({}, groups, { others: [...groups.others, ...more] }));
+      }
       const x = ctx.escape;
-      const you = `You typed: <b>${x(input.value)}</b>`;
+      const you = `You typed: <b>${x(text)}</b>`;
       const cardLabel = x(ctx.taxon.commonName || ctx.taxon.name);
       const fb = {
         exact: ['ok', `✓ Correct. ${you}`, 3],
@@ -58,6 +74,7 @@ ReviewModes.register('typed', {
         specific: ['ok', `✓ ${r.close ? 'Close enough to' : 'Correct:'} ${x(r.label)}, more specific than this card asks. ${you}`, 3],
         excluded: ['bad', `✗ Not ${x(r.label)}. This card never shows ${x(r.label)}, since it has its own card in this deck. ${you}`, 1],
         broad: ['bad', `✗ Right, but too general: ${x(r.label)} includes more than this. The card asks for ${cardLabel}. ${you}`, 1],
+        other: ['bad', `✗ Incorrect: that's the name of ${x(r.label)}, a different taxon. ${you}`, 1],
         wrong: ['bad', `✗ Incorrect. ${you}`, 1],
       }[r.result];
       ctx.reveal({ suggested: fb[2], feedbackHtml: `<div class="feedback ${fb[0]}">${fb[1]}</div>` });

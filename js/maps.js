@@ -77,7 +77,8 @@ const Maps = (() => {
           done(false);
         } catch { done(null); }
       };
-      img.onerror = () => done(false);
+      // Offline, a failed load says nothing about the range map: don't cache that.
+      img.onerror = () => done(navigator.onLine === false ? null : false);
       img.src = `${API}/taxon_ranges/${taxonId}/0/0/0.png`;
     });
   }

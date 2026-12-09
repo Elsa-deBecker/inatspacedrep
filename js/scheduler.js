@@ -12,12 +12,12 @@ const Scheduler = (() => {
    * The card only leaves learning once you identify it correctly the first time you see a new
    * photo (pendingFresh tracks that a fresh-photo success is still owed).
    */
-  function applyReview(prev, r) {
+  function applyReview(prev, r, p = FSRS.params(Store.getSettings())) {
     let next;
     if (prev && r.retry) {
       next = Object.assign({}, prev, { due: r.ts + RETRY_MS, phase: 'learning', reps: prev.reps + 1, pendingFresh: true });
     } else {
-      next = FSRS.review(prev, r.grade, r.ts);
+      next = FSRS.review(prev, r.grade, r.ts, p);
       next.pendingFresh = r.grade === 1;
     }
     next.firstTs = prev ? prev.firstTs : r.ts;
@@ -34,7 +34,8 @@ const Scheduler = (() => {
     const deck = Store.getDeck(deckId);
     const resetAt = id => (deck && deck.cards[id] && deck.cards[id].resetAt) || 0;
     const revs = Store.reviewsFor(deckId).filter(r => r.ts > resetAt(r.taxonId)).sort((a, b) => a.ts - b.ts);
-    for (const r of revs) map.set(r.taxonId, applyReview(map.get(r.taxonId) || null, r));
+    const p = FSRS.params(Store.getSettings()); // the user's retention and (if fitted) their own FSRS weights
+    for (const r of revs) map.set(r.taxonId, applyReview(map.get(r.taxonId) || null, r, p));
     return map;
   }
 

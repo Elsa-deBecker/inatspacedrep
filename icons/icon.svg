@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#3f7d3a"/>
+  <!-- A leaf, kept inside the middle 60% so it survives being cropped to a circle (maskable). -->
+  <path d="M352 152c-110 0-196 58-196 158 0 22 5 40 13 55 46-78 96-116 151-135-48 30-95 80-129 157 22 13 47 19 72 19 98 0 132-96 132-180 0-28-2-52-6-74-12 0-25 0-37 0z" fill="#fff"/>
+</svg>

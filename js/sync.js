@@ -144,6 +144,8 @@ const Sync = (() => {
     // any change still waiting on the timer, since the page may be killed (likely on phones).
     if (document.visibilityState === 'visible' || timer) { clearTimeout(timer); timer = null; syncNow(); }
   });
+  // Back online after studying offline: upload what was done meanwhile.
+  window.addEventListener('online', () => { if (cfg.token) syncNow(); });
   if (cfg.token) setTimeout(syncNow, 0);
 
   return {

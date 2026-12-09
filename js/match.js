@@ -79,26 +79,35 @@ const Match = (() => {
    *             of the observation's taxon): naming one is correct, just more specific
    *   excluded: [...]  taxa this card never shows because they have their own card in the deck
    *   broader:  [...]  the card's ancestors: naming one is right but too general
-   * Returns { result: 'exact'|'close'|'specific'|'excluded'|'broad'|'wrong'|'empty', label? }.
+   *   others:   [...]  any other taxa we know names for. Typo tolerance never turns one of these
+   *             into a correct answer: "Common Teal" is 2 letters from "Common Tern", but it's a duck.
+   * Returns { result: 'exact'|'close'|'specific'|'excluded'|'broad'|'other'|'wrong'|'empty', label?, close? }.
    *
-   * Order matters: the card itself wins, then more-specific names. An exact match to an
-   * excluded or broader taxon beats a merely close match to a more specific one.
+   * Order matters: an exact match wins, the card's own names first. A close match only counts
+   * if no other taxon's name is exactly what was typed, or closer to it.
    */
-  function check(answer, { card, specific = [], excluded = [], broader = [] }) {
+  function check(answer, { card, specific = [], excluded = [], broader = [], others = [] }) {
     const a = normalize(answer);
     if (!a) return { result: 'empty' };
     const c = distance(a, card);
     if (c === 0) return { result: 'exact' };
-    if (c > 0) return { result: 'close' };
-    const sp = bestOf(a, specific), ex = bestOf(a, excluded), br = bestOf(a, broader);
+    const sp = bestOf(a, specific), ex = bestOf(a, excluded), br = bestOf(a, broader), ot = bestOf(a, others);
     if (sp && sp.d === 0) return { result: 'specific', label: sp.group.label };
     if (ex && ex.d === 0) return { result: 'excluded', label: ex.group.label };
     if (br && br.d === 0) return { result: 'broad', label: br.group.label };
-    if (sp) return { result: 'specific', label: sp.group.label, close: true };
-    if (ex) return { result: 'excluded', label: ex.group.label };
-    if (br) return { result: 'broad', label: br.group.label };
-    return { result: 'wrong' };
+    if (ot && ot.d === 0) return { result: 'other', label: ot.group.label };
+    // Only close matches from here on. The nearest name decides; the card wins ties.
+    const closest = [c >= 0 && { r: 'close', d: c }, sp && { r: 'specific', d: sp.d, g: sp.group },
+      ex && { r: 'excluded', d: ex.d, g: ex.group }, br && { r: 'broad', d: br.d, g: br.group },
+      ot && { r: 'other', d: ot.d, g: ot.group }].filter(Boolean);
+    if (!closest.length) return { result: 'wrong' };
+    const best = closest.reduce((x, y) => y.d < x.d ? y : x);
+    if (best.r === 'close') return { result: 'close' };
+    return Object.assign({ result: best.r, label: best.g.label }, best.r === 'specific' ? { close: true } : {});
   }
 
-  return { check, normalize };
+  /** Could this result be overturned by another taxon's name we don't know yet? (Worth a lookup.) */
+  const acceptedByTypo = r => r.result === 'close' || (r.result === 'specific' && r.close);
+
+  return { check, normalize, acceptedByTypo };
 })();

@@ -224,3 +224,6 @@ button.danger { color: var(--bad); border-color: var(--bad); }
 .cards tr.suspended .name, .cards tr.suspended .thumb img { opacity: .55; }
 .editcard { margin-top: 12px; }
 .editcard h3 { margin-top: 0; }
+
+/* Storage-full warning, pinned to the top of the page. */
+.banner { position: sticky; top: 0; z-index: 1000; margin: 0; border-radius: 0; text-align: center; }
