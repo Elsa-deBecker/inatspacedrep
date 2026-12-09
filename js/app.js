@@ -52,6 +52,18 @@ const NameCache = {
 };
 
 const labelOf = t => t.commonName || t.name;
+
+/**
+ * The Cornell Lab's All About Birds page for a bird species, or null. Its URLs use the English name
+ * ("Cooper's Hawk" → guide/Coopers_Hawk). It covers mainly North American birds, so for others
+ * the page may not exist.
+ */
+function allAboutBirdsUrl(t) {
+  if (t.iconic !== 'Aves' || t.rank !== 'species') return null;
+  const en = t.enName || (Store.getSettings().locale === 'en' ? t.commonName : null);
+  if (!en) return null;
+  return 'https://www.allaboutbirds.org/guide/' + encodeURIComponent(en.replace(/['’]/g, '').trim().replace(/\s+/g, '_'));
+}
 const groupOf = t => ({
   id: t.id, names: t.names || [t.name, t.commonName], sciNames: t.sciNames || [t.name], label: labelOf(t),
 });
@@ -64,7 +76,7 @@ const specificIds = (taxon, photo) =>
  * Input for Match.check: the card's taxon plus more-specific, excluded and broader taxa.
  * With several photos, a more specific answer only counts if it fits all of them.
  */
-function answerGroups(taxon, photos, excluded) {
+function answerGroups(taxon, photos, excluded, extraNames = []) {
   photos = [].concat(photos);
   const shared = specificIds(taxon, photos[0]).filter(id => photos.every(p => specificIds(taxon, p).includes(id)));
   const specific = [];
@@ -73,8 +85,10 @@ function answerGroups(taxon, photos, excluded) {
     const t = NameCache.get(id) || own;
     if (t) specific.push(groupOf(t));
   }
+  const card = groupOf(taxon);
+  if (extraNames.length) card.names = [...card.names, ...extraNames]; // names the user chose to accept
   const groups = {
-    card: groupOf(taxon),
+    card,
     specific,
     excluded: excluded.map(id => Store.getTaxon(id)).filter(Boolean).map(groupOf),
     broader: (taxon.ancestors || []).map(groupOf),
@@ -1331,6 +1345,55 @@ function askEraseReview() {
   });
 }
 
+/**
+ * After you grade a typed answer as right that the card had rejected: accept that name for this
+ * card from now on? Keyboard: Enter (or Y) accepts, Esc (or N) doesn't. Resolves true to accept.
+ */
+function askAcceptName(text, cardLabel, answer) {
+  const why = {
+    other: answer.label && `iNaturalist uses this name for ${esc(answer.label)}.`,
+    excluded: answer.label && `${esc(answer.label)} has its own card in this deck.`,
+    broad: answer.label && `It's the name of ${esc(answer.label)}, a broader group.`,
+  }[answer.result];
+  return new Promise(resolve => {
+    const dlg = document.createElement('dialog');
+    dlg.className = 'dialog';
+    dlg.innerHTML = `<form method="dialog">
+      <p>Accept “<b>${esc(text)}</b>” as a name for <b>${esc(cardLabel)}</b> from now on?</p>
+      ${why ? `<p class="muted small">Note: ${why}</p>` : ''}
+      <p class="muted small">Only for this card in this deck. You can remove it later under <i>Edit card</i>.</p>
+      <div class="row"><button value="yes" class="primary" autofocus>Accept it <kbd>Enter</kbd></button>
+        <button value="no">No <kbd>Esc</kbd></button></div></form>`;
+    document.body.appendChild(dlg);
+    let done = false;
+    const finish = yes => {
+      if (done) return;
+      done = true;
+      if (dlg.open) dlg.close();
+      dlg.remove();
+      resolve(yes);
+    };
+    dlg.querySelectorAll('button[value]').forEach(b => b.onclick = e => { e.preventDefault(); finish(b.value === 'yes'); });
+    dlg.addEventListener('keydown', e => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (k === 'y') { e.preventDefault(); finish(true); }
+      else if (k === 'n') { e.preventDefault(); finish(false); }
+    });
+    dlg.addEventListener('close', () => finish(false)); // Esc, or leaving the page
+    dlg.showModal();
+  });
+}
+
+/** Add a name to a card's accepted names (if it isn't one already). Returns true if added. */
+function acceptNameForCard(deckId, taxonId, text) {
+  const card = Store.getDeck(deckId).cards[taxonId];
+  const names = (card && card.names) || [];
+  if (!card || names.some(n => Match.normalize(n) === Match.normalize(text))) return false;
+  Store.updateCard(deckId, taxonId, { names: [...names, text] });
+  return true;
+}
+
 function viewStudy(requested) {
   const deckIds = requested.filter(id => Store.getDeck(id));
   if (!deckIds.length) { location.hash = '#/'; return; }
@@ -1484,8 +1547,12 @@ function viewStudy(requested) {
   const obsLink = (p, text) => `<a target="_blank" rel="noopener" href="https://www.inaturalist.org/observations/${p.obsId}"
     title="Opens the observation on iNaturalist (shows its identification)">${text}</a>`;
 
+  /** Each new card starts at the top of the page, so the whole photo is in view. */
+  const toTop = () => window.scrollTo({ top: 0, behavior: 'instant' });
+
   function renderCard() {
     clearMaps();
+    toTop();
     stage.onclick = null;
     const { photos, photo, info, card, spec } = cur;
     const several = photos.length > 1;
@@ -1551,7 +1618,7 @@ function viewStudy(requested) {
 
   function modeCtx() {
     return { taxon: cur.taxon, photo: cur.photo, photos: cur.photos, deckId: cur.deckId, escape: esc, reveal,
-      answerGroups: answerGroups(cur.taxon, cur.photos, cur.spec.excluded), lookupOthers };
+      answerGroups: answerGroups(cur.taxon, cur.photos, cur.spec.excluded, cur.card.names || []), lookupOthers };
   }
 
   /** Swap one photo of the current card for a different one (e.g. after flagging a bad one). */
@@ -1592,9 +1659,10 @@ function viewStudy(requested) {
     loadNext(c.key);
   }
 
-  function reveal({ suggested = null, feedbackHtml = '' } = {}) {
+  function reveal({ suggested = null, feedbackHtml = '', answer = null } = {}) {
     if (cur.revealed) return;
     cur.revealed = true;
+    cur.answer = answer;
     cur.revealedAt = Date.now();
     cur.suggested = suggested;
     const { taxon: t, photo, photos } = cur;
@@ -1602,12 +1670,18 @@ function viewStudy(requested) {
     const obsTaxa = [...new Map(photos.filter(p => p.taxon && p.taxon.id !== t.id).map(p => [p.taxon.id, p.taxon])).values()];
     const previews = Scheduler.preview(cur.deckId, t.id, { retry: cur.retry });
     $('#prompt').querySelectorAll('button').forEach(b => { b.disabled = true; });
-    if (!feedbackHtml) $('#prompt').hidden = true;
+    // The answer takes the place of the prompt (and the small question map: the answer map below
+    // shows the same location), so the name and grade buttons sit right under the photo.
+    $('.qrow', stage).hidden = true;
     const ans = $('#answer');
     ans.hidden = false;
     ans.innerHTML = `
       ${feedbackHtml}
       <div class="reveal-name">${nameHtml(t)}</div>
+      <div class="grades">${GRADE_LABELS.map((l, i) => `
+        <button class="grade g${i + 1} ${suggested === i + 1 ? 'suggested' : ''}" data-grade="${i + 1}">
+          <span>${l}</span><small>${previews[i]}</small><kbd>${i + 1}</kbd></button>`).join('')}</div>
+      <div class="details">
       <div class="muted small">${[t.order, t.family].filter(Boolean).map(esc).join(' › ')}</div>
       ${multi ? `<div class="muted small">Deck: ${esc(Store.getDeck(cur.deckId).name)}</div>` : ''}
       ${cur.spec.excluded.length ? `<div class="small fsum">Excluding ${cur.spec.excluded.map(Filters.taxonLabel).map(esc).join(', ')}
@@ -1617,18 +1691,19 @@ function viewStudy(requested) {
       <div class="links small">
         ${several ? '' : `<a target="_blank" rel="noopener" href="https://www.inaturalist.org/observations/${photo.obsId}">Observation ↗</a>`}
         <a target="_blank" rel="noopener" href="https://www.inaturalist.org/taxa/${t.id}">Taxon page ↗</a>
+        ${allAboutBirdsUrl(t) ? `<a target="_blank" rel="noopener" href="${esc(allAboutBirdsUrl(t))}"
+          title="This species on the Cornell Lab of Ornithology's All About Birds (mainly North American birds)">All About Birds ↗</a>` : ''}
         ${!several && photo.observedOn ? `<span class="muted">Observed ${esc(photo.observedOn)}</span>` : ''}
       </div>
       ${cur.retry ? '<p class="muted small">Getting this right brings the card back with a new photo in about a minute.</p>' : ''}
-      <div class="grades">${GRADE_LABELS.map((l, i) => `
-        <button class="grade g${i + 1} ${suggested === i + 1 ? 'suggested' : ''}" data-grade="${i + 1}">
-          <span>${l}</span><small>${previews[i]}</small><kbd>${i + 1}</kbd></button>`).join('')}</div>
+      </div>
       ${Maps.available() ? `<div class="amap-wrap"><div id="amap" class="amap"></div>
         <div class="map-legend small muted"></div></div>` : ''}`;
     // A first showing (several photos) gets iNat's plain taxon map; otherwise the photo's location is marked too.
     if (Maps.available()) mapCleanups.push(Maps.answerMap($('#amap'), t, several ? [] : photos));
     const focusBtn = $(`.grade[data-grade="${suggested || 3}"]`, ans);
     if (focusBtn) focusBtn.focus({ preventScroll: true });
+    // Normally the buttons already fit on screen; in a very small window, scroll just enough to show them.
     $('.grades', ans).scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
 
@@ -1639,14 +1714,29 @@ function viewStudy(requested) {
     if (cur.retry) rec.retry = true;
     Store.addReview(rec);
     reviewed++;
-    const prev = cur.key;
+    const c = cur;
     cur = null;
-    loadNext(prev);
+    // Graded as right a typed name the card rejected: offer to accept that name from now on.
+    if (g > 1 && c.answer && c.answer.rejected && c.answer.text) {
+      const my = token;
+      askAcceptName(c.answer.text, labelOf(c.taxon), c.answer).then(yes => {
+        if (yes) {
+          const snap = Store.snapshotCards(c.deckId, [c.card.taxonId]);
+          if (acceptNameForCard(c.deckId, c.card.taxonId, c.answer.text)) {
+            toast(`“${c.answer.text}” now counts as correct for “${labelOf(c.taxon)}”.`, () => Store.restoreCards(snap));
+          }
+        }
+        if (my === token) loadNext(c.key);
+      });
+      return;
+    }
+    loadNext(c.key);
   }
 
   function renderNoPhoto(card, taxon, info) {
     cur = null;
     clearMaps();
+    toTop();
     const deckId = card.deckId;
     const filtered = !!Filters.clean(Filters.spec(deckId, card).eff);
     stage.innerHTML = `<div class="panel">
@@ -1673,6 +1763,7 @@ function viewStudy(requested) {
   function renderDone() {
     cur = null;
     clearMaps();
+    toTop();
     let nextDue = Infinity;
     const waiting = new Map(); // deckId → new cards held back by the daily limit
     for (const id of deckIds) {
@@ -1705,8 +1796,24 @@ function viewStudy(requested) {
     };
   }
 
+  /** One of a first showing's photos, full screen. Click, tap or Esc closes it. */
+  function showFullPhoto(img) {
+    const dlg = document.createElement('dialog');
+    dlg.className = 'lightbox';
+    const big = document.createElement('img');
+    big.src = img.currentSrc || img.src;
+    big.alt = img.alt;
+    dlg.appendChild(big);
+    document.body.appendChild(dlg);
+    dlg.addEventListener('close', () => dlg.remove());
+    dlg.onclick = () => dlg.close();
+    dlg.showModal();
+  }
+
   // --- event wiring ---
   stage.addEventListener('click', e => {
+    const gridImg = e.target.closest('.photo-grid img');
+    if (gridImg && cur) return showFullPhoto(gridImg);
     const btn = e.target.closest('button');
     if (!btn || !cur) return;
     if (btn.dataset.grade) return grade(+btn.dataset.grade);
@@ -1757,20 +1864,32 @@ function viewStudy(requested) {
       <div class="fe-host"></div>
       <label class="small"><input type="checkbox" data-edit="multi" ${card.allowMultiPhoto ? 'checked' : ''}>
         Also use observations with more than one photo</label>
+      <div class="small" data-edit="names"></div>
       <div class="row"><button class="primary small" data-edit="save">Save</button>
         <button class="small" data-edit="cancel">Cancel</button></div>
       <p class="muted small">Changes apply from this card's next review.</p>`;
+    // Names you chose to accept for this card when typing (removable here).
+    const names = (card.names || []).slice();
+    const drawNames = () => {
+      $('[data-edit=names]', box).innerHTML = names.length ? `Also accepted when typing: ${names.map((n, i) =>
+        `<span class="nowrap">“${esc(n)}” <button type="button" class="link" data-edit="rmname" data-i="${i}"
+          aria-label="Stop accepting ${esc(n)}" title="Stop accepting this name">✕</button></span>`).join(', ')}` : '';
+    };
+    drawNames();
     const ed = filterEditor($('.fe-host', box), card.filters, {
       taxon: c.taxon, deckFilters: Store.getDeck(c.deckId).filters,
     });
     box.onclick = e => {
       const act = e.target.dataset.edit;
       if (act === 'cancel') { box.hidden = true; box.innerHTML = ''; }
+      else if (act === 'rmname') { names.splice(+e.target.dataset.i, 1); drawNames(); }
       else if (act === 'save') {
         const snap = Store.snapshotCards(c.deckId, [card.taxonId]);
         const multi = $('[data-edit=multi]', box).checked;
-        Store.updateCard(c.deckId, card.taxonId, { filters: ed.get(), allowMultiPhoto: multi });
+        Store.updateCard(c.deckId, card.taxonId, { filters: ed.get(), allowMultiPhoto: multi,
+          names: names.length ? names : undefined });
         c.card.allowMultiPhoto = multi;
+        c.card.names = names.length ? names : undefined;
         box.hidden = true; box.innerHTML = '';
         toast(`Saved changes to “${labelOf(c.taxon)}”. They apply from its next review.`, () => Store.restoreCards(snap));
       }
@@ -1795,7 +1914,7 @@ function viewStudy(requested) {
   viewCleanup = () => {
     document.removeEventListener('keydown', onKey);
     token++; cur = null; clearMaps();
-    $$('dialog.dialog').forEach(d => d.close());
+    $$('dialog.dialog, dialog.lightbox').forEach(d => d.close());
   };
 
   // Exclusions need every card's ancestry; older cached taxa lack it (fetched once, then synced).

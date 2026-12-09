@@ -57,6 +57,9 @@ separate storage. Connect both to sync them, or just use one.
   - Type the name: scientific (`Genus species` or `G. species`) or common name, typo-tolerant, with a suggested grade you can override.
   - A typo is only forgiven if it isn't another taxon's name: before accepting a near miss, the app checks the
     names it knows and asks iNat, so "Common Teal" on a Common Tern card is wrong, not a typo.
+  - If the app rejects what you typed but you grade it as right anyway (Hard, Good or Easy), it asks whether to
+    **accept that name for the card** from now on (Enter or Y: yes; Esc or N: no). Accepted names are per card,
+    sync, travel with the card when it's moved or copied, and can be removed under *Edit card* while studying.
   - On a broader card, naming the observation's more specific taxon counts as correct (typos allowed, and a
     subspecies observation accepts its species). Naming a taxon the card excludes is wrong, with an explanation.
   - On a narrower card, naming a broader group ("Anas" for a Mallard) is marked wrong as too general.
@@ -65,8 +68,12 @@ separate storage. Connect both to sync them, or just use one.
   - After an "Again", the card comes back with **the same photo**. Getting that right doesn't finish the card: it
     returns about a minute later with a **new photo**, and this repeats until you identify it correctly the first
     time you see a new photo. Only those first-sight answers count toward FSRS; the re-shown photo is practice.
-  - A card's **first showing has 4 photos** of the taxon at once (a miss brings back the same 4). Its answer map shows
-    the taxon's iNat map (observations and range) without marking the photos.
+  - A card's **first showing has 4 photos** of the taxon at once (a miss brings back the same 4), in a 2×2 grid that
+    fits on one screen, phones included; click or tap a photo to see it full size. Its answer map shows the
+    taxon's iNat map (observations and range) without marking the photos.
+  - **No scrolling while studying:** each card starts at the top of the page, and the photo is sized so that when
+    you reveal the answer, the verdict, the name and the grade buttons appear right under it, in place of the
+    answer box and the small map. Details (taxonomy, links, the answer map) are below the buttons.
   - Cards come in **random order** (reshuffled daily), "as added", or **similar together** (a per-deck setting).
   - *Similar together* introduces lookalikes on the same day. Similarity comes from iNat's misidentification data
     (how often each species was mistaken for the other, in the deck's place if it has one), counting only pairs
@@ -96,6 +103,8 @@ separate storage. Connect both to sync them, or just use one.
   If you've already guessed and seen the answer, it asks whether to **erase that review** (it isn't recorded, and the
   card comes back later with a different photo) or keep it and grade as usual.
 - **Attribution** is shown on every photo, with links to the observation and taxon after you reveal the answer.
+  For bird species there's also a link to the species on the Cornell Lab's *All About Birds* (built from the English
+  name; that site mostly covers North American birds, so for others the page may not exist).
 - **Scheduling settings** (home page):
   - **Target retention** (default 90%): how likely you should be to still know a card when it comes up. Higher
     means shorter intervals and more reviews.

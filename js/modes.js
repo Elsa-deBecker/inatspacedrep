@@ -24,7 +24,7 @@ ReviewModes.register('self', {
   mount(el, ctx) {
     el.innerHTML = `<button class="primary big" data-act="show">Show answer <kbd>Space</kbd></button>`;
     el.querySelector('[data-act=show]').onclick = () => ctx.reveal({ suggested: null });
-    el.querySelector('button').focus();
+    el.querySelector('button').focus({ preventScroll: true }); // the card starts at the top: don't scroll
   },
   onKey(e, ctx) {
     if (e.key === ' ' || e.key === 'Enter') { ctx.reveal({ suggested: null }); return true; }
@@ -44,7 +44,7 @@ ReviewModes.register('typed', {
       </form>`;
     const form = el.querySelector('form');
     const input = form.answer;
-    input.focus();
+    input.focus({ preventScroll: true }); // the card starts at the top: don't scroll down to the box
     const LOOKUP_MS = 4000; // don't keep the user waiting longer than this for the name check
     form.onsubmit = async e => {
       e.preventDefault();
@@ -77,7 +77,9 @@ ReviewModes.register('typed', {
         other: ['bad', `✗ Incorrect: that's the name of ${x(r.label)}, a different taxon. ${you}`, 1],
         wrong: ['bad', `✗ Incorrect. ${you}`, 1],
       }[r.result];
-      ctx.reveal({ suggested: fb[2], feedbackHtml: `<div class="feedback ${fb[0]}">${fb[1]}</div>` });
+      // answer: lets the study screen offer to accept this name for the card if you grade it as right anyway.
+      ctx.reveal({ suggested: fb[2], feedbackHtml: `<div class="feedback ${fb[0]}">${fb[1]}</div>`,
+        answer: { text: text.trim(), rejected: fb[2] === 1, result: r.result, label: r.label || null } });
     };
     form.querySelector('[data-act=idk]').onclick = () =>
       ctx.reveal({ suggested: 1, feedbackHtml: `<div class="feedback bad">Didn't know.</div>` });

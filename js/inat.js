@@ -94,6 +94,10 @@ const INat = (() => {
     return {
       id: t.id, name: t.name, rank: t.rank, rankLevel: t.rank_level,
       commonName: t.preferred_common_name || null,
+      // The English name, whatever the app's language (used for links to English-language sites).
+      enName: loc === 'en' ? (t.preferred_common_name || null)
+        : ((t.names || []).filter(n => n.locale === 'en' && n.is_valid !== false)
+          .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))[0] || {}).name || null,
       iconic: t.iconic_taxon_name || null,
       family: anc.family || null, order: anc.order || null,
       thumb: t.default_photo ? t.default_photo.square_url : null,

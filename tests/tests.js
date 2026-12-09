@@ -118,6 +118,13 @@ test('Match: specific, excluded and broader taxa', () => {
   eq([r.result, r.close], ['specific', true]);
 });
 
+test('Match: names accepted for a card count as exact, and win over other taxa', () => {
+  const card = Object.assign({}, tern, { names: [...tern.names, 'Mackerel gull'] });
+  eq(Match.check('mackerel gull', { card }).result, 'exact');
+  const gull = grp(20, ['Mackerel Gull']);
+  eq(Match.check('Mackerel Gull', { card, others: [gull] }).result, 'exact');
+});
+
 // =====================================================================
 // Storage
 // =====================================================================
@@ -198,6 +205,17 @@ test('Storage: merging is a union of reviews, newest card wins, and safe to repe
   eq(b.getDeck(deck.id).cards[1].flagged, 123, 'newer card entry wins');
   eq(b.mergeJSON(a.exportJSON()).reviews, 0, 'second merge adds nothing');
   eq(b.allReviews().length, 2);
+});
+
+test('Storage: accepted names move and copy with a card', async () => {
+  const { Store } = await freshStore();
+  const a = Store.createDeck('A'), b = Store.createDeck('B'), c = Store.createDeck('C');
+  Store.addCards(a.id, [5]);
+  Store.updateCard(a.id, 5, { names: ['Sea swallow'] });
+  Store.transferCards(a.id, b.id, [5], { move: true });
+  eq(Store.getDeck(b.id).cards[5].names, ['Sea swallow'], 'moved');
+  Store.transferCards(b.id, c.id, [5], { move: false });
+  eq(Store.getDeck(c.id).cards[5].names, ['Sea swallow'], 'copied');
 });
 
 // =====================================================================
