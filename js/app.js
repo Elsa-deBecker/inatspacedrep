@@ -283,6 +283,30 @@ function similarCandidates(deckId) {
   return Store.deckCards(deckId).filter(c => { const s = st.get(c.taxonId); return !s || s.firstTs >= today; });
 }
 
+// Lookalike data for "Similar together" decks is fetched in the background whenever something
+// changes (cards added, moved or copied, synced in from another device, a deck switched to that
+// order or given another place), so it's normally ready before you study. Studying never waits
+// for it: a card without data is introduced on its own.
+let lookalikeTimer = null, lookalikeBusy = false;
+function prefetchLookalikes() {
+  clearTimeout(lookalikeTimer);
+  lookalikeTimer = setTimeout(async () => {
+    if (lookalikeBusy) { prefetchLookalikes(); return; }
+    if (navigator.onLine === false) return;
+    lookalikeBusy = true;
+    try {
+      for (const d of Store.listDecks()) {
+        if (d.order !== 'similar') continue;
+        const todo = Similar.missing(d.id, similarCandidates(d.id));
+        if (todo.length) await Similar.ensure(d.id, todo).catch(() => {});
+      }
+    } finally { lookalikeBusy = false; }
+  }, 2000);
+}
+Store.onChange(prefetchLookalikes);
+window.addEventListener('online', prefetchLookalikes);
+prefetchLookalikes();
+
 /** Card filters that drop both the card's own and the deck's filters. */
 const NO_FILTERS = { noDeckPlace: true, noDeckFilters: true };
 
@@ -733,7 +757,8 @@ function viewDeck(deckId) {
   $('#order').onchange = e => { Store.updateDeck(deckId, { order: e.target.value }); loadLookalikes(); renderCards(); };
 
   // "Similar together" needs iNat's confusion data for each new card (one request per card,
-  // fetched once and cached for a month). Shows progress under the order setting.
+  // fetched once and kept). Fetching also happens in the background (prefetchLookalikes); this
+  // shows its progress under the order setting while the deck page is open.
   let lookalikeRun = 0;
   async function loadLookalikes() {
     const note = $('#orderNote');
@@ -1918,17 +1943,11 @@ function viewStudy(requested) {
   };
 
   // Exclusions need every card's ancestry; older cached taxa lack it (fetched once, then synced).
-  // "Similar together" also needs lookalike data for new cards before choosing today's.
+  // Lookalike data isn't waited for (see prefetchLookalikes).
   const startToken = token;
   stage.innerHTML = LOADING;
   (async () => {
     await ensureTaxa(deckIds.flatMap(id => Store.deckCards(id).map(c => c.taxonId))).catch(() => {});
-    for (const id of deckIds) {
-      if (Store.getDeck(id).order !== 'similar') continue;
-      await Similar.ensure(id, similarCandidates(id), (i, n) => {
-        if (token === startToken && n) stage.innerHTML = `<div class="loading">Finding lookalikes among new cards: ${i} of ${n}…</div>`;
-      }).catch(() => {});
-    }
     if (token === startToken) loadNext();
   })();
 }

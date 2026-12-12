@@ -12,10 +12,12 @@
 // is at least loosely similar to every member (so groups don't chain into one big blob).
 // Nested cards (Anatini and Mallard) never count as similar, and cards without confusion
 // data simply stay on their own.
+//
+// Each card's data is fetched once, in the background, when it lands in a "Similar together"
+// deck (see app.js), and then kept: confusion counts change slowly, and nothing waits on them.
 'use strict';
 
 const Similar = (() => {
-  const TTL = 30 * 86400000;
   const STRONG = 0.05;   // a pair this similar starts or joins a group…
   const WEAK = 0.015;    // …as long as every cross pair is at least this similar
   const MIN_COUNT = 3;   // ignore confusions seen fewer times than this (noise)
@@ -41,10 +43,10 @@ const Similar = (() => {
     return mem.get(k);
   }
 
-  /** Cards (from the list) whose lookalike data is missing or stale for this deck's place. */
+  /** Cards (from the list) that have no lookalike data yet for this deck's place. */
   function missing(deckId, cards) {
     const place = placeOf(deckId);
-    return cards.filter(c => { const e = entry(c.taxonId, place); return !e || Date.now() - e.fetchedAt > TTL; });
+    return cards.filter(c => !entry(c.taxonId, place));
   }
 
   // Lookups in progress, by cache key. Several callers can want the same card at once (the deck
