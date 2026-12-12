@@ -103,7 +103,7 @@ separate storage. Connect both to sync them, or just use one.
   lists them across all decks; a deck page links to its own.
 - **"Bad photo, don't show again"** hides an observation permanently, e.g. a blurry shot, a specimen label, or the wrong subject.
   If you've already guessed and seen the answer, it asks whether to **erase that review** (it isn't recorded, and the
-  card comes back later with a different photo) or keep it and grade as usual.
+  card comes back with a different photo after a random 0–5 minutes, so you can't tell when to expect it) or keep it and grade as usual.
 - **Attribution** is shown on every photo, with links to the observation and taxon after you reveal the answer.
   For bird species there's also a link to the species on the Cornell Lab's *All About Birds* (built from the English
   name; that site mostly covers North American birds, so for others the page may not exist).

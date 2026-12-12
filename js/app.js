@@ -1351,7 +1351,7 @@ function askEraseReview() {
     dlg.className = 'dialog';
     dlg.innerHTML = `<form method="dialog">
       <p><b>Photo hidden.</b> It won't be shown again.</p>
-      <p>Erase this review? It won't count, and the card comes back later with a different photo.
+      <p>Erase this review? It won't count, and the card comes back within a few minutes with a different photo.
         Or keep it and grade the card as usual.</p>
       <div class="row"><button value="erase" class="primary">Erase this review</button>
         <button value="keep" autofocus>Keep it and grade</button></div></form>`;
@@ -1425,6 +1425,16 @@ function viewStudy(requested) {
   const multi = deckIds.length > 1;
   const modeOf = deckId => ReviewModes.get(Store.getDeck(deckId).mode);
   const skip = new Set(); // keys ("deckId:taxonId") skipped for this session
+  // Cards whose review was erased (bad photo) wait a random 0–5 minutes before coming back, so
+  // you can't tell which card is next. key → time it's available again. Not saved: session only.
+  const held = new Map();
+  const HOLD_MS = 5 * 60000;
+  /** skip, plus the cards still held back. */
+  function unavailable() {
+    const s = new Set(skip), now = Date.now();
+    for (const [k, until] of held) { if (until <= now) held.delete(k); else s.add(k); }
+    return s;
+  }
   // cur: { card (with deckId), deckId, key, mode, showMap, taxon, spec, photos, photo (= photos[0]), info,
   //        repeat, retry, intro, pendingFresh, revealed, revealedAt, suggested }
   let cur = null;
@@ -1500,14 +1510,14 @@ function viewStudy(requested) {
   function prepareNext() {
     if (!cur) return;
     const curKey = cur.key;
-    const next = Scheduler.nextCard(deckIds, { avoid: curKey, skip });
+    const next = Scheduler.nextCard(deckIds, { avoid: curKey, skip: unavailable() });
     if (!next || Scheduler.keyOf(next) === curKey) { pending = null; return; }
     const key = Scheduler.keyOf(next);
     const promise = prepare(next).catch(() => null);
     pending = { key, promise };
     // Then warm the photo pool of the card after that, so it's quick too.
     promise.then(() => {
-      const after = Scheduler.nextCard(deckIds, { skip: new Set([...skip, key, curKey]) });
+      const after = Scheduler.nextCard(deckIds, { skip: new Set([...unavailable(), key, curKey]) });
       if (after) ensureTaxa([after.taxonId]).then(() => Photos.warm(Filters.spec(after.deckId, after))).catch(() => {});
     });
   }
@@ -1520,13 +1530,15 @@ function viewStudy(requested) {
     let prepared = null;
     const p = pending;
     pending = null;
-    if (p && p.key !== avoid && Scheduler.isAvailable(deckIds, p.key, { skip })) {
+    if (p && p.key !== avoid && Scheduler.isAvailable(deckIds, p.key, { skip: unavailable() })) {
       stage.innerHTML = LOADING; // only visible if preparation hasn't finished yet
       prepared = await p.promise;
       if (my !== token) return;
     }
     if (!prepared) {
-      const card = Scheduler.nextCard(deckIds, { avoid, skip });
+      let card = Scheduler.nextCard(deckIds, { avoid, skip: unavailable() });
+      // Only held-back cards left: no point waiting, show them now.
+      if (!card && held.size) { held.clear(); card = Scheduler.nextCard(deckIds, { avoid, skip }); }
       if (!card) return renderDone();
       return loadCard(card, my);
     }
@@ -1672,7 +1684,7 @@ function viewStudy(requested) {
   /**
    * "Bad photo": hide it. Before the answer is revealed, just swap in another photo. After it's
    * revealed (you've guessed and seen the answer), ask whether that review should count: erasing
-   * records nothing and moves on (the card comes back later); keeping leaves the grade buttons up.
+   * records nothing and moves on (the card comes back 0–5 minutes later); keeping leaves the grade buttons up.
    */
   async function badPhoto(slot) {
     const c = cur;
@@ -1680,6 +1692,7 @@ function viewStudy(requested) {
     if (!c.revealed) return replacePhoto(slot);
     const erase = await askEraseReview();
     if (cur !== c || !erase) return; // navigated away meanwhile, or keeping it: grade as usual
+    held.set(c.key, Date.now() + Math.random() * HOLD_MS);
     cur = null;
     loadNext(c.key);
   }
