@@ -63,6 +63,13 @@ separate storage. Connect both to sync them, or just use one.
   - On a broader card, naming the observation's more specific taxon counts as correct (typos allowed, and a
     subspecies observation accepts its species). Naming a taxon the card excludes is wrong, with an explanation.
   - On a narrower card, naming a broader group ("Anas" for a Mallard) is marked wrong as too general.
+  - **Practice game for mix-ups:** when you type the name of another card in the same deck, and you've mixed
+    those two up before (missed, graded Again; re-shows of a missed photo don't count), the answer screen offers
+    to practice telling them apart (P). First a few photos of each side by side, then a grid of photos to label
+    (1 or 2 on each, Enter to check; any wrong and you get another grid of new photos, until one is all right),
+    then a quiz, one photo at a time, until you get 8 right in a row (or after
+    40 photos). It's all keyboard-driven, records nothing, and Esc goes back to the card to grade it. It uses photos
+    you've already reviewed first, so it doesn't spoil fresh ones.
 - **Scheduling uses FSRS-4.5** (the algorithm modern Anki uses), with 90% target retention, an Anki-style 4am day boundary, and a configurable new-cards-per-day limit.
   - "Again" on a card you've never gotten right brings it back in 1 minute; on a card you'd learned, in 5 minutes.
   - After an "Again", the card comes back with **the same photo**. Getting that right doesn't finish the card: it
@@ -133,6 +140,7 @@ separate storage. Connect both to sync them, or just use one.
 | `js/photos.js` | Per-card photo pools (keyed by taxon + filters): sampling, caching, choosing unseen observations, image preloading. |
 | `js/maps.js` | Leaflet maps: observation location (question) and taxon distribution and range (answer). |
 | `js/modes.js` | Review-mode plugins (`self`, `typed`). |
+| `js/practice.js` | The practice game for two cards you keep mixing up (compare, sort a grid, quiz). |
 | `js/match.js` | Fuzzy name matching. |
 | `js/app.js` | UI (hash router: `#/`, `#/deck/:id`, `#/study/:id[,:id…]`, `#/flagged[/:deckId]`). |
 | `sw.js`, `manifest.webmanifest` | Offline support and installing (https only): app files network-first, photos and tiles cache-first. |

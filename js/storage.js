@@ -9,8 +9,9 @@
 //             (suspended: left out of study; resetAt: reviews up to this time are ignored, i.e. progress reset)
 //             (filters: photo filters, see filters.js)
 //             → merged last-write-wins per deck field-group and per card.
-//   reviews:  append-only log [{ id, deckId, taxonId, ts, grade, obsId, obsIds?, retry?, mode }]
-//             (obsIds: all photos shown, when more than one; retry: the photo was a re-show of one just missed)
+//   reviews:  append-only log [{ id, deckId, taxonId, ts, grade, obsId, obsIds?, retry?, mode, confusedWith? }]
+//             (obsIds: all photos shown, when more than one; retry: the photo was a re-show of one just missed;
+//              confusedWith: in typed mode, the other card in the deck whose name was typed)
 //             → merged by union on id. Card schedules are DERIVED from this log.
 //   blocked:  { [obsId]: { ts } }  photos the user flagged as unusable (union-merged)
 //   taxa:     { [taxonId]: taxon metadata } — a cache of iNat data, refetchable

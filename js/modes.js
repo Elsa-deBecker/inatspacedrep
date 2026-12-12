@@ -79,7 +79,7 @@ ReviewModes.register('typed', {
       }[r.result];
       // answer: lets the study screen offer to accept this name for the card if you grade it as right anyway.
       ctx.reveal({ suggested: fb[2], feedbackHtml: `<div class="feedback ${fb[0]}">${fb[1]}</div>`,
-        answer: { text: text.trim(), rejected: fb[2] === 1, result: r.result, label: r.label || null } });
+        answer: { text: text.trim(), rejected: fb[2] === 1, result: r.result, label: r.label || null, id: r.id || null } });
     };
     form.querySelector('[data-act=idk]').onclick = () =>
       ctx.reveal({ suggested: 1, feedbackHtml: `<div class="feedback bad">Didn't know.</div>` });

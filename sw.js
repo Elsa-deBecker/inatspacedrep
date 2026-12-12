@@ -16,7 +16,7 @@ const MAX = { [PHOTOS]: 600, [TILES]: 1500 };
 const SHELL_FILES = ['./', 'index.html', 'css/style.css', 'manifest.webmanifest',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
   ...['storage', 'sync', 'fsrs', 'optimize', 'inat', 'filters', 'similar', 'photos', 'maps',
-    'scheduler', 'match', 'modes', 'app'].map(n => `js/${n}.js`)];
+    'scheduler', 'match', 'modes', 'practice', 'app'].map(n => `js/${n}.js`)];
 const CDN = ['https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js',
   'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css'];
 const PHOTO_HOSTS = ['inaturalist-open-data.s3.amazonaws.com', 'static.inaturalist.org'];

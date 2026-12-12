@@ -81,7 +81,8 @@ const Match = (() => {
    *   broader:  [...]  the card's ancestors: naming one is right but too general
    *   others:   [...]  any other taxa we know names for. Typo tolerance never turns one of these
    *             into a correct answer: "Common Teal" is 2 letters from "Common Tern", but it's a duck.
-   * Returns { result: 'exact'|'close'|'specific'|'excluded'|'broad'|'other'|'wrong'|'empty', label?, close? }.
+   * Returns { result: 'exact'|'close'|'specific'|'excluded'|'broad'|'other'|'wrong'|'empty', label?, id?, close? }
+   * (label and id: the taxon whose name was typed, when it isn't the card's).
    *
    * Order matters: an exact match wins, the card's own names first. A close match only counts
    * if no other taxon's name is exactly what was typed, or closer to it.
@@ -92,10 +93,10 @@ const Match = (() => {
     const c = distance(a, card);
     if (c === 0) return { result: 'exact' };
     const sp = bestOf(a, specific), ex = bestOf(a, excluded), br = bestOf(a, broader), ot = bestOf(a, others);
-    if (sp && sp.d === 0) return { result: 'specific', label: sp.group.label };
-    if (ex && ex.d === 0) return { result: 'excluded', label: ex.group.label };
-    if (br && br.d === 0) return { result: 'broad', label: br.group.label };
-    if (ot && ot.d === 0) return { result: 'other', label: ot.group.label };
+    if (sp && sp.d === 0) return { result: 'specific', label: sp.group.label, id: sp.group.id };
+    if (ex && ex.d === 0) return { result: 'excluded', label: ex.group.label, id: ex.group.id };
+    if (br && br.d === 0) return { result: 'broad', label: br.group.label, id: br.group.id };
+    if (ot && ot.d === 0) return { result: 'other', label: ot.group.label, id: ot.group.id };
     // Only close matches from here on. The nearest name decides; the card wins ties.
     const closest = [c >= 0 && { r: 'close', d: c }, sp && { r: 'specific', d: sp.d, g: sp.group },
       ex && { r: 'excluded', d: ex.d, g: ex.group }, br && { r: 'broad', d: br.d, g: br.group },
@@ -103,7 +104,7 @@ const Match = (() => {
     if (!closest.length) return { result: 'wrong' };
     const best = closest.reduce((x, y) => y.d < x.d ? y : x);
     if (best.r === 'close') return { result: 'close' };
-    return Object.assign({ result: best.r, label: best.g.label }, best.r === 'specific' ? { close: true } : {});
+    return Object.assign({ result: best.r, label: best.g.label, id: best.g.id }, best.r === 'specific' ? { close: true } : {});
   }
 
   /** Could this result be overturned by another taxon's name we don't know yet? (Worth a lookup.) */

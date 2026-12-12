@@ -228,6 +228,36 @@ const Photos = (() => {
     return a;
   }
 
+  /**
+   * Up to `count` different photos of a card's taxon for the practice game (which records nothing).
+   * Photos you've already reviewed come first, so practice doesn't spoil ones you haven't seen.
+   */
+  function sample(spec, count) {
+    return withLock(spec.key, async () => {
+      const p = load(spec);
+      const seen = seenMap(spec.taxonId);
+      const usable = () => Object.values(p.items).filter(i => !Store.isBlocked(i.o));
+      let netDown = offline();
+      for (let tries = 0; !netDown && usable().length < count && !p.complete && tries < 3; tries++) {
+        try { await grow(spec, p, seen); }
+        catch (e) {
+          if (!usable().length) throw offline() ? new Error(OFFLINE_MSG) : e;
+          netDown = offline() || /^Network error/.test(e.message);
+          break;
+        }
+      }
+      let items = usable();
+      if (netDown) {
+        const saved = await savedUrls(items.map(i => i.u));
+        if (saved) items = items.filter(i => saved.has(i.u));
+      }
+      shuffle(items).sort((a, b) => (seen.has(b.o) ? 1 : 0) - (seen.has(a.o) ? 1 : 0)); // seen first, random within each
+      p.usedAt = Date.now();
+      Store.setCache(spec.key, p);
+      return items.slice(0, count).map(expand);
+    });
+  }
+
   /** A specific observation's photo (e.g. to re-show one you missed). Null if unavailable/blocked. */
   async function byObs(spec, obsId) {
     if (Store.isBlocked(obsId)) return null;
@@ -252,5 +282,5 @@ const Photos = (() => {
   }
   const isLoaded = url => { const e = imageCache.get(url); return !!(e && e.img.complete && e.img.naturalWidth); };
 
-  return { next, warm, byObs, cachedInfo, preload, isLoaded, LOW_THRESHOLD };
+  return { next, sample, warm, byObs, cachedInfo, preload, isLoaded, LOW_THRESHOLD };
 })();

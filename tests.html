@@ -45,7 +45,7 @@
   <script>
     // Refuse to run unless the fake storage is really in place.
     const SCRIPTS = ['js/storage.js', 'js/fsrs.js', 'js/optimize.js', 'js/filters.js', 'js/similar.js',
-      'js/scheduler.js', 'js/match.js', 'tests/tests.js'];
+      'js/scheduler.js', 'js/match.js', 'js/practice.js', 'tests/tests.js'];
     if (window.localStorage !== window.__fake) {
       document.getElementById('out').innerHTML = '<p class="fail">ABORTED: couldn\'t replace localStorage in this browser, ' +
         'so the tests didn\'t run (they would have touched your real data).</p>';

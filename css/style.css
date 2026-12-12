@@ -247,3 +247,46 @@ button.danger { color: var(--bad); border-color: var(--bad); }
 
 /* Storage-full warning, pinned to the top of the page. */
 .banner { position: sticky; top: 0; z-index: 1000; margin: 0; border-radius: 0; text-align: center; }
+
+/* ---------- practice game (two cards you keep mixing up) ---------- */
+.practice-offer { margin: 0 0 8px; }
+.practice-offer button { margin-left: 6px; }
+dialog.practice { width: min(960px, 100vw); max-width: 100vw; max-height: 100dvh; margin: auto; padding: 12px 16px 16px;
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--text); }
+dialog.practice::backdrop { background: rgba(0, 0, 0, .5); }
+dialog.practice header { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+dialog.practice header > span:first-child { min-width: 0; }
+dialog.practice header .steps { white-space: nowrap; }
+dialog.practice header .steps { margin-left: auto; }
+dialog.practice p { margin: 0 0 8px; }
+dialog.practice img { display: block; width: 100%; object-fit: contain; background: #000; border-radius: 6px; cursor: zoom-in; }
+dialog.practice figure { margin: 0 0 8px; }
+dialog.practice .attrib { font-size: .7rem; color: var(--muted); overflow-wrap: anywhere; }
+.pr-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.pr-col h3 { font-size: 1rem; margin: 0 0 6px; }
+dialog.practice .pr-col img { width: auto; max-width: 100%; margin: 0 auto; background: none; height: calc((100dvh - 270px) / 3); min-height: 70px; }
+.pr-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
+.pr-tile { border: 2px solid transparent; border-radius: 8px; padding: 3px; outline: none; }
+.pr-tile:focus { border-color: var(--due); }
+.pr-tile img { height: calc((100dvh - 290px) / 2); min-height: 90px; }
+.pr-tile.ok { border-color: var(--ok); }
+.pr-tile.bad { border-color: var(--bad); }
+.pr-pick { display: flex; gap: 4px; margin-top: 4px; }
+.pr-pick button { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 4px; }
+dialog.practice button.on { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+dialog.practice button.on:disabled { opacity: 1; }
+.pr-tile.bad .pr-verdict { color: var(--bad); }
+.pr-tile.ok .pr-verdict { color: var(--ok); }
+.pr-photo img { height: calc(100dvh - 270px); min-height: 150px; }
+.pr-answers button { flex: 1; }
+.pr-fb { min-height: 40px; margin: 6px 0; display: flex; align-items: center; gap: 10px; }
+.pr-fb .feedback { margin: 0; }
+@media (max-width: 600px) {
+  dialog.practice { padding: 10px; }
+  dialog.practice header { gap: 8px; }
+  dialog.practice .attrib { font-size: .62rem; }
+  .pr-col h3 .sci { display: block; }
+  .pr-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+  .pr-tile img { height: calc((100dvh - 330px) / 4); }
+  dialog.practice .pr-col img { height: calc((100dvh - 360px) / 3); }
+}

@@ -1707,6 +1707,16 @@ function viewStudy(requested) {
     const several = photos.length > 1;
     const obsTaxa = [...new Map(photos.filter(p => p.taxon && p.taxon.id !== t.id).map(p => [p.taxon.id, p.taxon])).values()];
     const previews = Scheduler.preview(cur.deckId, t.id, { retry: cur.retry });
+    // Typed the name of another card in this deck: remember it with the review, and if these two
+    // have been mixed up before, offer the practice game.
+    cur.confusedWith = null;
+    cur.practiceWith = null;
+    const other = answer && answer.id && answer.id !== t.id && ['other', 'excluded'].includes(answer.result) ? answer.id : null;
+    if (other && Store.getTaxon(other) && Store.deckCards(cur.deckId).some(c => c.taxonId === other)) {
+      cur.confusedWith = other;
+      const times = Practice.confusions(cur.deckId, t.id, other) + (cur.retry ? 0 : 1);
+      if (times >= 2) cur.practiceWith = { id: other, times };
+    }
     $('#prompt').querySelectorAll('button').forEach(b => { b.disabled = true; });
     // The answer takes the place of the prompt (and the small question map: the answer map below
     // shows the same location), so the name and grade buttons sit right under the photo.
@@ -1715,6 +1725,9 @@ function viewStudy(requested) {
     ans.hidden = false;
     ans.innerHTML = `
       ${feedbackHtml}
+      ${cur.practiceWith ? `<div class="practice-offer small">You've mixed up ${esc(labelOf(t))} and
+        ${esc(labelOf(Store.getTaxon(cur.practiceWith.id)))} ${cur.practiceWith.times} times.
+        <button class="small" data-act="practice">Practice telling them apart <kbd>P</kbd></button></div>` : ''}
       <div class="reveal-name">${nameHtml(t)}</div>
       <div class="grades">${GRADE_LABELS.map((l, i) => `
         <button class="grade g${i + 1} ${suggested === i + 1 ? 'suggested' : ''}" data-grade="${i + 1}">
@@ -1750,6 +1763,7 @@ function viewStudy(requested) {
     const rec = { deckId: cur.deckId, taxonId: cur.card.taxonId, grade: g, obsId: cur.photo.obsId, mode: cur.mode.id };
     if (cur.photos.length > 1) rec.obsIds = cur.photos.map(p => p.obsId);
     if (cur.retry) rec.retry = true;
+    if (cur.confusedWith) rec.confusedWith = cur.confusedWith;
     Store.addReview(rec);
     reviewed++;
     const c = cur;
@@ -1835,6 +1849,15 @@ function viewStudy(requested) {
   }
 
   /** One of a first showing's photos, full screen. Click, tap or Esc closes it. */
+  /** The practice game for the card on screen and the one whose name you typed. Grade the card after. */
+  function practice() {
+    const c = cur;
+    if (!c || !c.practiceWith) return;
+    Practice.open(c.deckId, c.card.taxonId, c.practiceWith.id).then(() => {
+      if (cur === c) c.revealedAt = Date.now(); // the key that closed the game doesn't also grade
+    });
+  }
+
   function showFullPhoto(img) {
     const dlg = document.createElement('dialog');
     dlg.className = 'lightbox';
@@ -1867,6 +1890,9 @@ function viewStudy(requested) {
         break;
       case 'badphoto':
         badPhoto(+btn.dataset.i || 0);
+        break;
+      case 'practice':
+        practice();
         break;
       case 'skipcard':
         skip.add(cur.key);
@@ -1944,7 +1970,8 @@ function viewStudy(requested) {
       return;
     }
     if (Date.now() - cur.revealedAt < 250) return; // avoid double-Enter accidents
-    if (/^[1-4]$/.test(e.key)) { e.preventDefault(); grade(+e.key); }
+    if ((e.key === 'p' || e.key === 'P') && cur.practiceWith) { e.preventDefault(); practice(); }
+    else if (/^[1-4]$/.test(e.key)) { e.preventDefault(); grade(+e.key); }
     else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); grade(cur.suggested || 3); }
   }
   document.addEventListener('keydown', onKey);
@@ -1952,7 +1979,7 @@ function viewStudy(requested) {
   viewCleanup = () => {
     document.removeEventListener('keydown', onKey);
     token++; cur = null; clearMaps();
-    $$('dialog.dialog, dialog.lightbox').forEach(d => d.close());
+    $$('dialog.dialog, dialog.lightbox, dialog.practice').forEach(d => d.close());
   };
 
   // Exclusions need every card's ancestry; older cached taxa lack it (fetched once, then synced).

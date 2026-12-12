@@ -98,6 +98,13 @@ test("Match: another taxon's exact name is never a typo (Common Teal on a Common
   eq(r.label, 'Common Teal');
 });
 
+test("Match: says which taxon's name was typed", () => {
+  eq(Match.check('Common Teal', { card: tern, others: [teal] }).id, 2);
+  eq(Match.check('Common Teel', { card: tern, others: [teal] }).id, 2, 'also for a typo');
+  eq(Match.check('Mallard', { card: tern, excluded: [mallard] }).id, 3);
+  eq(Match.check('Common Tern', { card: tern, others: [teal] }).id, undefined, 'not for the card itself');
+});
+
 test('Match: a typo closer to another taxon counts as that taxon', () => {
   eq(check('Common Teel', { others: [teal] }), 'other'); // 1 from Teal, 2 from Tern
   eq(check('Comon Tern', { others: [teal] }), 'close');  // 1 from Tern, 3 from Teal
@@ -232,6 +239,23 @@ test('Scheduler: a miss comes back with the same photo, then needs a fresh-photo
   eq([st().phase, st().pendingFresh], ['learning', true], 'a right answer on the same photo is practice');
   Store.addReview({ deckId: deck.id, taxonId: 42, grade: 3, ts: T0 + 300000, obsId: 2 });
   eq([st().phase, st().pendingFresh], ['review', false], 'a fresh photo right finishes learning');
+});
+
+test('Practice: counts mix-ups of a pair both ways, only misses, not re-shows', () => {
+  const deck = Store.createDeck('Practice test');
+  Store.addCards(deck.id, [50, 51, 52]);
+  const add = (taxonId, confusedWith, grade = 1, retry = false) =>
+    Store.addReview({ deckId: deck.id, taxonId, grade, ts: T0, obsId: 1, confusedWith, retry });
+  add(50, 51);
+  eq(Practice.confusions(deck.id, 50, 51), 1);
+  add(51, 50);
+  eq(Practice.confusions(deck.id, 51, 50), 2, 'either way round');
+  add(50, 51, 1, true);
+  add(50, 51, 3);
+  add(50, 52);
+  eq(Practice.confusions(deck.id, 50, 51), 2, 're-shows, right answers and other pairs not counted');
+  const other = Store.createDeck('Practice test 2');
+  eq(Practice.confusions(other.id, 50, 51), 0, 'per deck');
 });
 
 test('Scheduler: the retention setting reschedules cards', () => {
