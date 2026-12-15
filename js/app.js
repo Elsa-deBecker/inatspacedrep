@@ -1182,12 +1182,13 @@ function viewDeck(deckId) {
       return `<tr data-id="${c.taxonId}" class="${c.suspended ? 'suspended' : ''} ${selected.has(c.taxonId) ? 'selected' : ''}">
         <td class="sel"><input type="checkbox" data-act="sel" ${selected.has(c.taxonId) ? 'checked' : ''} aria-label="Select ${esc(labelOf(t))}"></td>
         <td class="thumb">${t.thumb ? `<img src="${esc(t.thumb)}" alt="">` : ''}</td>
-        <td class="name">${nameHtml(t)}${t.family ? `<div class="muted small">${esc(t.family)}</div>` : ''}${cardFilterHtml(c, spec)}${similarOn ? groupHtml(c, st, plan) : ''}</td>
+        <td class="name">${nameHtml(t)}${t.family ? `<div class="muted small">${esc(t.family)}</div>` : ''}${cardFilterHtml(c, spec)}${similarOn ? groupHtml(c, st, plan) : ''}${noteHtml(c.note, 'small')}</td>
         <td>${status}</td>
         <td class="num">${photos}</td>
         <td class="opts"><label class="small" title="Also use observations with more than one photo (first eligible photo is shown)">
           <input type="checkbox" data-act="multi" ${c.allowMultiPhoto ? 'checked' : ''}> multi-photo obs</label>
-          <button class="small" data-act="filters" title="Photo filters for this card">Filters${own ? ' ●' : ''}</button></td>
+          <button class="small" data-act="filters" title="Photo filters for this card">Filters${own ? ' ●' : ''}</button>
+          <button class="small" data-act="note" title="Your own note about this taxon, shown with the photo as an extra clue when you study it">Note${c.note ? ' ●' : ''}</button></td>
         <td class="right nowrap"><button class="small flagbtn ${c.flagged ? 'on' : ''}" data-act="flag"
             title="${c.flagged ? 'Flagged. Click to unflag' : 'Flag this card'}" aria-pressed="${!!c.flagged}">${c.flagged ? '⚑' : '⚐'}</button>
           <a class="button small" target="_blank" rel="noopener" href="https://www.inaturalist.org/taxa/${c.taxonId}">iNat ↗</a>
@@ -1220,8 +1221,8 @@ function viewDeck(deckId) {
 
   function openCardFilters(row, id) {
     const open = row.nextElementSibling;
-    if (open && open.classList.contains('fe-tr')) { open.remove(); return; }
     $$('.fe-tr', $('#cards')).forEach(r => r.remove());
+    if (open && open.classList.contains('fe-tr') && !open.classList.contains('note-tr')) return;
     const card = Store.deckCards(deckId).find(c => c.taxonId === id);
     const tr = document.createElement('tr');
     tr.className = 'fe-tr';
@@ -1237,6 +1238,39 @@ function viewDeck(deckId) {
       if (act === 'fsave') { Store.updateCard(deckId, id, { filters: ed.get() }); renderCards(); }
       else if (act === 'fclear') { Store.updateCard(deckId, id, { filters: null }); renderCards(); }
       else if (act === 'fcancel') tr.remove();
+    });
+  }
+
+  /** Editor for a card's note, in a row under the card (like its filters). */
+  function openCardNote(row, id) {
+    const open = row.nextElementSibling;
+    $$('.fe-tr', $('#cards')).forEach(r => r.remove());
+    if (open && open.classList.contains('note-tr')) return;
+    const card = Store.deckCards(deckId).find(c => c.taxonId === id);
+    const tr = document.createElement('tr');
+    tr.className = 'fe-tr note-tr';
+    tr.innerHTML = `<td colspan="7">
+      <label class="small">Note for ${esc(nameOf(id))}: a clue the photo may not give (voice, behavior, habitat, range…).
+        Shown with the photo while you identify it, and in the practice game's comparison.
+        <textarea rows="3" maxlength="2000"></textarea></label>
+      <div class="row"><button class="primary" data-act="nsave">Save note</button><button data-act="ncancel">Cancel</button></div></td>`;
+    row.after(tr);
+    const box = $('textarea', tr);
+    box.value = card.note || '';
+    box.focus();
+    const save = () => {
+      const note = cleanNote(box.value);
+      if (note === card.note) return tr.remove();
+      undoable([id], note ? `Saved the note for “${nameOf(id)}”.` : `Removed the note for “${nameOf(id)}”.`,
+        () => Store.updateCard(deckId, id, { note }));
+    };
+    tr.addEventListener('click', e => {
+      if (e.target.dataset.act === 'nsave') save();
+      else if (e.target.dataset.act === 'ncancel') tr.remove();
+    });
+    box.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); }
+      else if (e.key === 'Escape') tr.remove();
     });
   }
 
@@ -1268,6 +1302,7 @@ function viewDeck(deckId) {
       renderCards();
     }
     else if (e.target.dataset.act === 'filters') openCardFilters(row, id);
+    else if (e.target.dataset.act === 'note') openCardNote(row, id);
   });
   $('#cards').addEventListener('change', e => {
     const row = e.target.closest('tr[data-id]');
@@ -1338,6 +1373,45 @@ function viewFlagged(onlyDeck) {
 // =====================================================================
 // STUDY SESSION (one deck, or several studied together)
 // =====================================================================
+/**
+ * Shown with the answer when you've typed one card's name for another's and it's not the first
+ * time: play the practice game for those two? Keyboard: Enter (or Y) plays, Esc (or N) doesn't.
+ * Resolves true to play.
+ */
+function askPractice(labelA, labelB, times) {
+  return new Promise(resolve => {
+    const dlg = document.createElement('dialog');
+    dlg.className = 'dialog';
+    dlg.innerHTML = `<form method="dialog">
+      <p>You've mixed up <b>${esc(labelA)}</b> and <b>${esc(labelB)}</b> ${times} times.</p>
+      <p>Practice telling them apart?</p>
+      <p class="muted small">A few minutes with photos of both. It doesn't affect the cards' schedules, and you grade
+        this card afterwards.</p>
+      <div class="row"><button value="yes" class="primary" autofocus>Practice <kbd>Enter</kbd></button>
+        <button value="no">Not now <kbd>Esc</kbd></button></div></form>`;
+    document.body.appendChild(dlg);
+    const opened = Date.now();
+    let done = false;
+    const finish = yes => {
+      if (done) return;
+      if (yes && Date.now() - opened < 300) return; // Enter still held from typing the answer
+      done = true;
+      if (dlg.open) dlg.close();
+      dlg.remove();
+      resolve(yes);
+    };
+    dlg.querySelectorAll('button[value]').forEach(b => b.onclick = e => { e.preventDefault(); finish(b.value === 'yes'); });
+    dlg.addEventListener('keydown', e => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (k === 'y') { e.preventDefault(); finish(true); }
+      else if (k === 'n') { e.preventDefault(); finish(false); }
+    });
+    dlg.addEventListener('close', () => finish(false)); // Esc, or leaving the page
+    dlg.showModal();
+  });
+}
+
 const INTRO_PHOTOS = 4; // photos shown together the first time a card is introduced
 const GRADE_LABELS = ['Again', 'Hard', 'Good', 'Easy'];
 
@@ -1409,6 +1483,11 @@ function askAcceptName(text, cardLabel, answer) {
     dlg.showModal();
   });
 }
+
+/** A card's note as stored: trimmed, or undefined when empty. */
+const cleanNote = text => String(text || '').trim() || undefined;
+/** A card's note for display (nothing if it has none). */
+const noteHtml = (note, cls = '') => note ? `<div class="cardnote ${cls}">${esc(note)}</div>` : '';
 
 /** Add a name to a card's accepted names (if it isn't one already). Returns true if added. */
 function acceptNameForCard(deckId, taxonId, text) {
@@ -1622,6 +1701,7 @@ function viewStudy(requested) {
     stage.innerHTML = `
       ${photoHtml}
       ${warnings.join('')}
+      <div id="cardNote">${noteHtml(card.note)}</div>
       <div class="qrow ${withMap ? 'with-map' : ''}">
         ${withMap ? '<div class="qmap-wrap"><div id="qmap" class="qmap"></div><div class="map-caption muted small"></div></div>' : ''}
         <div id="prompt" class="prompt"></div>
@@ -1732,6 +1812,7 @@ function viewStudy(requested) {
       <div class="grades">${GRADE_LABELS.map((l, i) => `
         <button class="grade g${i + 1} ${suggested === i + 1 ? 'suggested' : ''}" data-grade="${i + 1}">
           <span>${l}</span><small>${previews[i]}</small><kbd>${i + 1}</kbd></button>`).join('')}</div>
+      <div id="noteLink">${noteLinkHtml()}</div>
       <div class="details">
       <div class="muted small">${[t.order, t.family].filter(Boolean).map(esc).join(' › ')}</div>
       ${multi ? `<div class="muted small">Deck: ${esc(Store.getDeck(cur.deckId).name)}</div>` : ''}
@@ -1756,7 +1837,19 @@ function viewStudy(requested) {
     if (focusBtn) focusBtn.focus({ preventScroll: true });
     // Normally the buttons already fit on screen; in a very small window, scroll just enough to show them.
     $('.grades', ans).scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    // Offer the practice game in a popup. Said no: the button by the answer (or P) still opens it.
+    if (cur.practiceWith) {
+      const c = cur;
+      askPractice(labelOf(t), labelOf(Store.getTaxon(c.practiceWith.id)), c.practiceWith.times).then(yes => {
+        if (cur !== c) return;
+        c.revealedAt = Date.now(); // the key that closed the popup doesn't also grade
+        if (yes) practice();
+      });
+    }
   }
+
+  /** Under the answer: a way to write or change the card's note (the note itself is by the photo). */
+  const noteLinkHtml = () => `<button class="link small" data-act="editcard" data-focus="note">${cur.card.note ? 'Edit note' : '+ Add a note'}</button>`;
 
   function grade(g) {
     if (!cur || !cur.revealed) return;
@@ -1904,7 +1997,7 @@ function viewStudy(requested) {
         btn.outerHTML = flagBtnHtml();
         break;
       case 'editcard':
-        toggleEditCard();
+        toggleEditCard(btn.dataset.focus === 'note');
         break;
       case 'removecard': {
         const c = cur;
@@ -1917,21 +2010,27 @@ function viewStudy(requested) {
     }
   });
 
-  /** Inline editor for the current card: photo filters and multi-photo observations. */
-  function toggleEditCard() {
+  /** Inline editor for the current card: its note, photo filters and multi-photo observations. */
+  function toggleEditCard(toNote = false) {
     const box = $('#editCard');
+    if (!box.hidden && toNote) { $('[data-edit=note]', box).focus(); return; }
     if (!box.hidden) { box.hidden = true; box.innerHTML = ''; return; }
     const c = cur;
     const card = freshCard(c.card);
     box.hidden = false;
     box.innerHTML = `<h3>Edit “${esc(labelOf(c.taxon))}”</h3>
+      <label class="small">Note: a clue the photo may not give (voice, behavior, habitat, range…).
+        Shown with the photo while you identify it, and in the practice game's comparison.
+        <textarea rows="3" maxlength="2000" data-edit="note"></textarea></label>
       <div class="fe-host"></div>
       <label class="small"><input type="checkbox" data-edit="multi" ${card.allowMultiPhoto ? 'checked' : ''}>
         Also use observations with more than one photo</label>
       <div class="small" data-edit="names"></div>
       <div class="row"><button class="primary small" data-edit="save">Save</button>
         <button class="small" data-edit="cancel">Cancel</button></div>
-      <p class="muted small">Changes apply from this card's next review.</p>`;
+      <p class="muted small">Changes to photos apply from this card's next review.</p>`;
+    $('[data-edit=note]', box).value = card.note || '';
+    if (toNote) { $('[data-edit=note]', box).focus(); box.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
     // Names you chose to accept for this card when typing (removable here).
     const names = (card.names || []).slice();
     const drawNames = () => {
@@ -1950,12 +2049,24 @@ function viewStudy(requested) {
       else if (act === 'save') {
         const snap = Store.snapshotCards(c.deckId, [card.taxonId]);
         const multi = $('[data-edit=multi]', box).checked;
+        const note = cleanNote($('[data-edit=note]', box).value);
         Store.updateCard(c.deckId, card.taxonId, { filters: ed.get(), allowMultiPhoto: multi,
-          names: names.length ? names : undefined });
+          names: names.length ? names : undefined, note });
         c.card.allowMultiPhoto = multi;
         c.card.names = names.length ? names : undefined;
+        c.card.note = note;
         box.hidden = true; box.innerHTML = '';
-        toast(`Saved changes to “${labelOf(c.taxon)}”. They apply from its next review.`, () => Store.restoreCards(snap));
+        const showNote = () => {
+          if (cur !== c || !$('#cardNote')) return;
+          $('#cardNote').innerHTML = noteHtml(c.card.note);
+          if ($('#noteLink')) $('#noteLink').innerHTML = noteLinkHtml();
+        };
+        showNote();
+        toast(`Saved changes to “${labelOf(c.taxon)}”. Changes to photos apply from its next review.`, () => {
+          Store.restoreCards(snap);
+          c.card.note = (freshCard(c.card) || {}).note;
+          showNote();
+        });
       }
     };
   }

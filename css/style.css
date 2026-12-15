@@ -128,6 +128,11 @@ table.list { width: 100%; border-collapse: collapse; }
 .answer .details { margin-top: 12px; }
 .reveal-name { font-size: 1.5rem; margin: 6px 0 2px; }
 .reveal-name .sci { font-size: 1.1rem; }
+/* A card's note (the user's own text about the taxon). */
+.cardnote { white-space: pre-wrap; overflow-wrap: anywhere; text-align: left; margin: 6px 0; padding: 5px 10px;
+  border-left: 3px solid var(--accent); background: var(--bg); border-radius: 4px; }
+#noteLink { margin-top: 6px; }
+.editcard textarea, .note-tr textarea { display: block; margin: 4px 0 8px; }
 .links { display: flex; justify-content: center; gap: 14px; margin: 8px 0 14px; flex-wrap: wrap; }
 .feedback { display: inline-block; padding: 4px 12px; border-radius: 8px; margin-bottom: 6px; }
 .feedback.ok { color: var(--ok); }
@@ -258,6 +263,8 @@ dialog.practice header { display: flex; align-items: center; gap: 12px; margin-b
 dialog.practice header > span:first-child { min-width: 0; }
 dialog.practice header .steps { white-space: nowrap; }
 dialog.practice header .steps { margin-left: auto; }
+dialog.practice header .steps button { text-decoration: underline; }
+dialog.practice header .steps button.cur { color: var(--text); font-weight: 700; text-decoration: none; }
 dialog.practice p { margin: 0 0 8px; }
 dialog.practice img { display: block; width: 100%; object-fit: contain; background: #000; border-radius: 6px; cursor: zoom-in; }
 dialog.practice figure { margin: 0 0 8px; }

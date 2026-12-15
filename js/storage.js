@@ -4,8 +4,9 @@
 // Data model (designed to merge cleanly across devices):
 //   decks:    { [deckId]: { id, name, mode, newPerDay, updatedAt, deleted?, filters?,
 //                           cards: { [taxonId]: { addedAt, updatedAt, removed?, allowMultiPhoto?, filters?, flagged?,
-//                                                       suspended?, resetAt?, names? } } } }
-//             (names: extra answers the user chose to accept for this card in typed mode)
+//                                                       suspended?, resetAt?, names?, note? } } } }
+//             (names: extra answers the user chose to accept for this card in typed mode;
+//              note: the user's own text about the taxon, shown with the photo as a clue and in the practice game)
 //             (suspended: left out of study; resetAt: reviews up to this time are ignored, i.e. progress reset)
 //             (filters: photo filters, see filters.js)
 //             → merged last-write-wins per deck field-group and per card.
@@ -198,7 +199,7 @@ const Store = (() => {
   /** Card settings that travel with a card when it's moved, copied or duplicated. */
   const portable = c => {
     const out = { allowMultiPhoto: !!c.allowMultiPhoto };
-    for (const k of ['filters', 'suspended', 'flagged', 'names']) if (c[k]) out[k] = JSON.parse(JSON.stringify(c[k]));
+    for (const k of ['filters', 'suspended', 'flagged', 'names', 'note']) if (c[k]) out[k] = JSON.parse(JSON.stringify(c[k]));
     return out;
   };
 

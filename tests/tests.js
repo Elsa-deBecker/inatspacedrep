@@ -218,11 +218,13 @@ test('Storage: accepted names move and copy with a card', async () => {
   const { Store } = await freshStore();
   const a = Store.createDeck('A'), b = Store.createDeck('B'), c = Store.createDeck('C');
   Store.addCards(a.id, [5]);
-  Store.updateCard(a.id, 5, { names: ['Sea swallow'] });
+  Store.updateCard(a.id, 5, { names: ['Sea swallow'], note: 'Harsh "kee-arr" call' });
   Store.transferCards(a.id, b.id, [5], { move: true });
   eq(Store.getDeck(b.id).cards[5].names, ['Sea swallow'], 'moved');
+  eq(Store.getDeck(b.id).cards[5].note, 'Harsh "kee-arr" call', 'note moved');
   Store.transferCards(b.id, c.id, [5], { move: false });
   eq(Store.getDeck(c.id).cards[5].names, ['Sea swallow'], 'copied');
+  eq(Store.getDeck(c.id).cards[5].note, 'Harsh "kee-arr" call', 'note copied');
 });
 
 // =====================================================================

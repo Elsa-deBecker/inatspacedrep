@@ -64,11 +64,12 @@ separate storage. Connect both to sync them, or just use one.
     subspecies observation accepts its species). Naming a taxon the card excludes is wrong, with an explanation.
   - On a narrower card, naming a broader group ("Anas" for a Mallard) is marked wrong as too general.
   - **Practice game for mix-ups:** when you type the name of another card in the same deck, and you've mixed
-    those two up before (missed, graded Again; re-shows of a missed photo don't count), the answer screen offers
-    to practice telling them apart (P). First a few photos of each side by side, then a grid of photos to label
+    those two up before (missed, graded Again; re-shows of a missed photo don't count), a popup offers
+    to practice telling them apart (say no and the button by the answer, or P, still opens it). First a few photos of each side by side, then a grid of photos to label
     (1 or 2 on each, Enter to check; any wrong and you get another grid of new photos, until one is all right),
     then a quiz, one photo at a time, until you get 8 right in a row (or after
-    40 photos). It's all keyboard-driven, records nothing, and Esc goes back to the card to grade it. It uses photos
+    40 photos). The step names at the top take you to any step at any time (back to the comparison, say) and
+    a grid or quiz you left is still there when you return. It's all keyboard-driven, records nothing, and Esc goes back to the card to grade it. It uses photos
     you've already reviewed first, so it doesn't spoil fresh ones.
 - **Scheduling uses FSRS-4.5** (the algorithm modern Anki uses), with 90% target retention, an Anki-style 4am day boundary, and a configurable new-cards-per-day limit.
   - "Again" on a card you've never gotten right brings it back in 1 minute; on a card you'd learned, in 5 minutes.
@@ -104,6 +105,10 @@ separate storage. Connect both to sync them, or just use one.
     come up in study), set photo filters, **reset progress** (start over as new), **move** to another deck (with
     review history) or **copy** (starting fresh), or remove them.
   - **Duplicate** a deck from the home page: same settings and cards, no review history.
+  - **Card notes:** write your own note on a card as a clue the photo may not give (voice, behavior, habitat,
+    range…). It's shown with the photo while you identify the card (and stays up with the answer), and beside its
+    photos in the practice game's comparison. Add or change it from the answer (*Add a note*), under *Edit card*, or with the *Note* button
+    in the deck's card list. Notes sync and travel with the card when it's moved or copied.
   - While studying, **Edit card** changes the current card's photo filters, and **Remove from deck** removes it,
     without leaving the session.
 - **Flag cards** (⚐ on the study screen or the deck page) to come back to later. *Flagged cards* on the home page
