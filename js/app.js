@@ -75,8 +75,11 @@ const specificIds = (taxon, photo) =>
 /**
  * Input for Match.check: the card's taxon plus more-specific, excluded and broader taxa.
  * With several photos, a more specific answer only counts if it fits all of them.
+ * Names the user accepted for a card count as that card's names here, whichever card of the deck
+ * is being answered: with "wigeon" accepted for American Wigeon, typing it on the Gadwall card
+ * means American Wigeon (and not Rock Pigeon, one letter away).
  */
-function answerGroups(taxon, photos, excluded, extraNames = []) {
+function answerGroups(taxon, photos, excluded, deckId) {
   photos = [].concat(photos);
   const shared = specificIds(taxon, photos[0]).filter(id => photos.every(p => specificIds(taxon, p).includes(id)));
   const specific = [];
@@ -85,19 +88,22 @@ function answerGroups(taxon, photos, excluded, extraNames = []) {
     const t = NameCache.get(id) || own;
     if (t) specific.push(groupOf(t));
   }
-  const card = groupOf(taxon);
-  if (extraNames.length) card.names = [...card.names, ...extraNames]; // names the user chose to accept
+  const accepted = new Map(Store.deckCards(deckId).filter(c => c.names && c.names.length).map(c => [c.taxonId, c.names]));
+  const withAccepted = t => {
+    const g = groupOf(t);
+    return accepted.has(t.id) ? Object.assign(g, { names: [...g.names, ...accepted.get(t.id)] }) : g;
+  };
   const groups = {
-    card,
+    card: withAccepted(taxon),
     specific,
-    excluded: excluded.map(id => Store.getTaxon(id)).filter(Boolean).map(groupOf),
+    excluded: excluded.map(id => Store.getTaxon(id)).filter(Boolean).map(withAccepted),
     broader: (taxon.ancestors || []).map(groupOf),
   };
   // Every other taxon we have names for (cards in any deck), so a typo-tolerant match can't
   // accept the name of a different taxon. lookupOthers adds ones from iNat when it matters.
   const known = new Set([taxon.id, ...specific.map(g => g.id), ...groups.excluded.map(g => g.id),
     ...groups.broader.map(g => g.id)]);
-  groups.others = Store.allTaxa().filter(t => !known.has(t.id)).map(groupOf);
+  groups.others = Store.allTaxa().filter(t => !known.has(t.id)).map(withAccepted);
   groups.known = known;
   return groups;
 }
@@ -1385,8 +1391,6 @@ function askPractice(labelA, labelB, times) {
     dlg.innerHTML = `<form method="dialog">
       <p>You've mixed up <b>${esc(labelA)}</b> and <b>${esc(labelB)}</b> ${times} times.</p>
       <p>Practice telling them apart?</p>
-      <p class="muted small">A few minutes with photos of both. It doesn't affect the cards' schedules, and you grade
-        this card afterwards.</p>
       <div class="row"><button value="yes" class="primary" autofocus>Practice <kbd>Enter</kbd></button>
         <button value="no">Not now <kbd>Esc</kbd></button></div></form>`;
     document.body.appendChild(dlg);
@@ -1673,18 +1677,16 @@ function viewStudy(requested) {
     const { photos, photo, info, card, spec } = cur;
     const several = photos.length > 1;
     const withMap = cur.showMap && !several && photo.lat != null && Maps.available();
+    // Nothing here says why the card came up (new, missed last time, a repeat photo…): that would be
+    // a clue, and the photo should be the only one. The low-supply warning waits for the answer too.
     const warnings = [];
     const filtered = !!Filters.clean(spec.eff);
     if (info && info.low && (!card.allowMultiPhoto || filtered)) {
-      warnings.push(`<div class="warn" id="lowWarn">Only ${info.complete ? '' : 'about '}${info.estimate} eligible
+      warnings.push(`<div class="warn" id="lowWarn" hidden>Only ${info.complete ? '' : 'about '}${info.estimate} eligible
         observation${info.estimate === 1 ? '' : 's'} ${filtered ? 'match this card’s photo filters' : 'exist for this taxon'}, so you'll see repeats.
         ${card.allowMultiPhoto ? '' : '<button data-act="broaden">Include multi-photo observations</button>'}
         ${filtered ? '<button data-act="unfilter">Remove photo filters for this card</button>' : ''}</div>`);
     }
-    if (cur.retry) warnings.push(`<div class="note">${several ? 'Same photos' : 'Same photo'} as last time, since you missed ${several ? 'them' : 'it'}.</div>`);
-    else if (cur.pendingFresh) warnings.push(`<div class="note">New photo. Identify this one correctly to finish learning this card for now.</div>`);
-    else if (cur.intro && several) warnings.push(`<div class="note">New card: ${photos.length} photos of the same taxon.</div>`);
-    else if (cur.repeat) warnings.push(`<div class="note">You've seen every available photo of this taxon; this one is a repeat.</div>`);
 
     const photoHtml = several
       ? `<div class="photo-grid">${photos.map((p, i) => `
@@ -1735,7 +1737,7 @@ function viewStudy(requested) {
 
   function modeCtx() {
     return { taxon: cur.taxon, photo: cur.photo, photos: cur.photos, deckId: cur.deckId, escape: esc, reveal,
-      answerGroups: answerGroups(cur.taxon, cur.photos, cur.spec.excluded, cur.card.names || []), lookupOthers };
+      answerGroups: answerGroups(cur.taxon, cur.photos, cur.spec.excluded, cur.deckId), lookupOthers };
   }
 
   /** Swap one photo of the current card for a different one (e.g. after flagging a bad one). */
@@ -1798,6 +1800,7 @@ function viewStudy(requested) {
       if (times >= 2) cur.practiceWith = { id: other, times };
     }
     $('#prompt').querySelectorAll('button').forEach(b => { b.disabled = true; });
+    if ($('#lowWarn')) $('#lowWarn').hidden = false; // held back until now so it isn't a clue
     // The answer takes the place of the prompt (and the small question map: the answer map below
     // shows the same location), so the name and grade buttons sit right under the photo.
     $('.qrow', stage).hidden = true;

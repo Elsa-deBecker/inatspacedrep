@@ -58,7 +58,8 @@ separate storage. Connect both to sync them, or just use one.
   - A typo is only forgiven if it isn't another taxon's name: before accepting a near miss, the app checks the
     names it knows and asks iNat, so "Common Teal" on a Common Tern card is wrong, not a typo.
   - If the app rejects what you typed but you grade it as right anyway (Hard, Good or Easy), it asks whether to
-    **accept that name for the card** from now on (Enter or Y: yes; Esc or N: no). Accepted names are per card,
+    **accept that name for the card** from now on (Enter or Y: yes; Esc or N: no). An accepted name belongs to
+    that card, and typing it on another card of the deck is understood as naming that card. Accepted names
     sync, travel with the card when it's moved or copied, and can be removed under *Edit card* while studying.
   - On a broader card, naming the observation's more specific taxon counts as correct (typos allowed, and a
     subspecies observation accepts its species). Naming a taxon the card excludes is wrong, with an explanation.

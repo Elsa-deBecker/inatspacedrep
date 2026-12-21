@@ -103,7 +103,6 @@ table.list { width: 100%; border-collapse: collapse; }
   margin: 10px 0; font-size: .9rem; }
 .warn button { margin-left: 6px; padding: 2px 8px; font-size: .85rem; }
 .warn-inline { color: var(--g2); font-size: .85rem; }
-.note { color: var(--muted); font-size: .9rem; margin: 8px 0; text-align: center; }
 
 /* The hidden attribute always hides, even on elements whose class sets a display. */
 [hidden] { display: none !important; }

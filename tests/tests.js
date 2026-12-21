@@ -132,6 +132,16 @@ test('Match: names accepted for a card count as exact, and win over other taxa',
   eq(Match.check('Mackerel Gull', { card, others: [gull] }).result, 'exact');
 });
 
+test('Match: a name accepted for another card beats a typo-close name of a third taxon', () => {
+  const gadwall = grp(30, ['Mareca strepera', 'Gadwall']);
+  const pigeon = grp(31, ['Columba livia', 'Pigeon', 'Rock Pigeon']);
+  const wigeon = grp(32, ['Mareca americana', 'American Wigeon']);
+  eq(Match.check('wigeon', { card: gadwall, others: [pigeon, wigeon] }).id, 31, 'without it, one letter from "pigeon"');
+  const accepted = Object.assign({}, wigeon, { names: [...wigeon.names, 'wigeon'] });
+  const r = Match.check('wigeon', { card: gadwall, others: [pigeon, accepted] });
+  eq([r.result, r.id], ['other', 32]);
+});
+
 // =====================================================================
 // Storage
 // =====================================================================
